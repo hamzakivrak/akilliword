@@ -1,179 +1,407 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useEditor, EditorContent } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Underline from "@tiptap/extension-underline";
-import TextAlign from "@tiptap/extension-text-align";
-import TextStyle from "@tiptap/extension-text-style";
-import Color from "@tiptap/extension-color";
-import Highlight from "@tiptap/extension-highlight";
-import FontFamily from "@tiptap/extension-font-family";
-import Table from "@tiptap/extension-table";
-import TableRow from "@tiptap/extension-table-row";
-import TableHeader from "@tiptap/extension-table-header";
-import TableCell from "@tiptap/extension-table-cell";
-import Image from "@tiptap/extension-image";
-import Link from "@tiptap/extension-link";
-import { DocumentTab, PasteMode, TextStylePreset } from "../types";
-import { processPasteContent, tsvToHtmlTable } from "../utils/smartPaste";
-import { evaluateTableFormulas } from "../utils/tableFormulas";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { EditorContent, useEditor } from "@tiptap/react";
+import type { DocTab, PageSettings, Region, SmartVariable } from "../types";
+import type { FullConfig } from "../lib/config";
+import { buildExtensions } from "../editor/extensions";
+import { chooseFromPopup, PopupState } from "../editor/variables";
+import { repaste } from "../editor/paste";
+import { currentTable } from "../editor/tables";
+import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
+import { countWords } from "../state";
 
-interface Props {
-  tab: DocumentTab;
-  pasteMode: PasteMode;
-  stylePresets: TextStylePreset[];
-  onChange: (html: string) => void;
-  onEditorReady?: (editor: ReturnType<typeof useEditor>) => void;
-  onAssignVariable: (selectedText: string) => void;
-  onAddComment: (quote: string) => void;
+export interface PaneProps {
+  tab: DocTab;
+  cfg: FullConfig;
+  paneId: number;
+  focused: boolean;
+  variables: SmartVariable[];
+  dictating: string; // "" | durum metni
+  onFocus: () => void;
+  onReady: (ed: any | null) => void;
+  onDoc: (tabId: string, json: any) => void;
+  onDirty: (tabId: string) => void;
+  onTick: () => void;
+  onContext: (x: number, y: number) => void;
+  onRegion: (kind: "header" | "footer" | "first") => void;
+  onTableMenu: (x: number, y: number) => void;
+  onPage: (tabId: string, patch: Partial<PageSettings>) => void;
+  onCommentClick: (id: string) => void;
+  renderFloat: (ed: any) => React.ReactNode;
 }
 
-export const EditorPane: React.FC<Props> = ({
-  tab,
-  pasteMode,
-  stylePresets,
-  onChange,
-  onEditorReady,
-  onAssignVariable,
-  onAddComment,
-}) => {
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const paperRef = useRef<HTMLDivElement>(null);
+const GAP = 24;
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Underline,
-      TextStyle,
-      Color,
-      FontFamily,
-      Highlight.configure({ multicolor: true }),
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableHeader,
-      TableCell,
-      Image,
-      Link.configure({ openOnClick: false }),
-    ],
-    content: tab.content,
-    onUpdate: ({ editor: ed }) => {
-      onChange(ed.getHTML());
-    },
-    editorProps: {
-      handlePaste: (_view, event) => {
-        const plain = event.clipboardData?.getData("text/plain") || "";
-        const html = event.clipboardData?.getData("text/html") || "";
-        // Excel'den gelen TSV kontrolü
-        if (plain.includes("\t") && plain.includes("\n") && !html.includes("<table")) {
-          const tableHtml = tsvToHtmlTable(plain);
-          if (tableHtml && editor) {
-            event.preventDefault();
-            editor.chain().focus().insertContent(tableHtml).run();
+function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, onClick, kind }: { region: Region; pageNo: number; total: number; title: string; numLabel: string | null; numCol: "left" | "center" | "right" | null; innerRef?: (el: HTMLDivElement | null) => void; onClick: () => void; kind: string }) {
+  const t = (s: string) => expandTokens(s || "", pageNo, total, title);
+  const col = (c: "left" | "center" | "right") => {
+    const base = t(region[c]);
+    if (numLabel && numCol === c) return base ? base + "\n" + numLabel : numLabel;
+    return base;
+  };
+  const style: React.CSSProperties = { fontSize: region.fontSize + "pt", color: region.color || undefined };
+  const jc = region.imageAlign === "center" ? "center" : region.imageAlign === "right" ? "flex-end" : "flex-start";
+  return (
+    <div ref={innerRef} className="aw-region" style={style} onClick={onClick} onTouchEnd={undefined} title={kind === "first" ? "Antet — düzenlemek için tıklayın" : kind === "header" ? "Üst bilgi — düzenlemek için tıklayın" : "Alt bilgi — düzenlemek için tıklayın"}>
+      <span className="hint">{kind === "first" ? "Antet" : kind === "header" ? "Üst bilgi" : "Alt bilgi"} ✎</span>
+      {region.image && (
+        <div className="rimg" style={{ justifyContent: jc }}>
+          <img src={region.image} style={{ width: region.imageWidth }} alt="" />
+        </div>
+      )}
+      {(region.title || region.subtitle) && (
+        <div style={{ textAlign: region.titleAlign }}>
+          {region.title && <div style={{ fontWeight: 700, fontSize: "1.25em" }}>{t(region.title)}</div>}
+          {region.subtitle && <div>{t(region.subtitle)}</div>}
+        </div>
+      )}
+      <div className="cols">
+        <div>{col("left")}</div>
+        <div>{col("center")}</div>
+        <div>{col("right")}</div>
+      </div>
+    </div>
+  );
+}
+
+function Ruler({ tab, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; scale: number; left: number; scrollLeft: number; onPage: PaneProps["onPage"]; wpx: number }) {
+  const p = tab.page;
+  const d = pageDims(p);
+  const ticks: React.ReactNode[] = [];
+  const cmW = d.w;
+  for (let i = 0; i <= cmW * 2; i++) {
+    const cm = i / 2;
+    const major = i % 2 === 0;
+    ticks.push(<span key={i} className={"tick" + (major ? " m" : "")} style={{ left: cm * PX_PER_CM }} />);
+    if (major && cm > 0 && cm < cmW) ticks.push(<span key={"n" + i} className="num" style={{ left: cm * PX_PER_CM }}>{cm}</span>);
+  }
+  const startDrag = (side: "left" | "right") => (e: React.PointerEvent) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const sx = e.clientX;
+    const m0 = p.margins[side];
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - sx) / scale / PX_PER_CM;
+      let m = side === "left" ? m0 + dx : m0 - dx;
+      m = Math.round(Math.max(0.5, Math.min(cmW / 2 - 0.5, m)) * 20) / 20;
+      onPage(tab.id, { margins: { ...p.margins, [side]: m } });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+  return (
+    <div className="aw-ruler" title="Kenar boşluklarını sürükleyerek ayarlayın">
+      <div className="inner" style={{ width: wpx, transform: `translateX(${left - scrollLeft}px) scale(${scale})` }}>
+        <div className="zone" style={{ left: 0, width: p.margins.left * PX_PER_CM }} />
+        <div className="zone" style={{ right: 0, width: p.margins.right * PX_PER_CM }} />
+        {ticks}
+        <span className="mh" style={{ left: p.margins.left * PX_PER_CM }} onPointerDown={startDrag("left")} />
+        <span className="mh" style={{ left: wpx - p.margins.right * PX_PER_CM }} onPointerDown={startDrag("right")} />
+      </div>
+    </div>
+  );
+}
+
+export default function EditorPane(props: PaneProps) {
+  const { tab, cfg } = props;
+  const page = tab.page;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<number | "fit">("fit");
+  const [box, setBox] = useState({ w: 800, sl: 0 });
+  const [pages, setPages] = useState(1);
+  const [hdrH, setHdrH] = useState({ top: 0, bottom: 0 });
+  const [stats, setStats] = useState({ words: 0, chars: 0 });
+  const [popup, setPopup] = useState<PopupState | null>(null);
+  const [float, setFloat] = useState<{ x: number; y: number } | null>(null);
+  const [corner, setCorner] = useState<{ left: number; top: number } | null>(null);
+  const [pasted, setPasted] = useState<any>(null);
+  const regionEls = useRef<Record<string, HTMLDivElement | null>>({});
+  const docTimer = useRef<any>(0);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const tickRaf = useRef(0);
+  const mountedAt = useRef(Date.now());
+
+  const dims = pageDims(page);
+  const W = Math.round(cmToPx(dims.w));
+  const H = Math.round(cmToPx(dims.h));
+  const mL = cmToPx(page.margins.left);
+  const mR = cmToPx(page.margins.right);
+  const mT = Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top + 8 : 0);
+  const mB = Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom + 8 : 0);
+  const contentH = Math.max(100, H - mT - mB);
+  const stride = H + GAP;
+  const scale = zoom === "fit" ? Math.max(0.3, Math.min(1.25, (box.w - 24) / W)) : zoom;
+
+  const editor = useEditor(
+    {
+      extensions: buildExtensions(),
+      content: tab.doc as any,
+      editorProps: {
+        attributes: { spellcheck: "true", lang: "tr", autocapitalize: "sentences" },
+        handleClick: (_v, _pos, ev) => {
+          const el = (ev.target as HTMLElement)?.closest?.(".aw-comment") as HTMLElement | null;
+          if (el?.dataset.commentId) propsRef.current.onCommentClick(el.dataset.commentId);
+          return false;
+        },
+        handleDOMEvents: {
+          contextmenu: (view, ev: any) => {
+            ev.preventDefault();
+            const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
+            const sel = view.state.selection;
+            if (hit && (hit.pos < sel.from || hit.pos > sel.to) && sel.constructor.name !== "CellSelection") {
+              try {
+                const TS = sel.constructor as any;
+                view.dispatch(view.state.tr.setSelection(TS.near(view.state.doc.resolve(hit.pos))));
+              } catch {
+                /* yok say */
+              }
+            }
+            propsRef.current.onContext(ev.clientX, ev.clientY);
             return true;
-          }
+          },
+          focus: () => {
+            propsRef.current.onFocus();
+            return false;
+          },
+        },
+      },
+      onUpdate: ({ editor: e }) => {
+        if (Date.now() - mountedAt.current > 900) propsRef.current.onDirty(propsRef.current.tab.id);
+        clearTimeout(docTimer.current);
+        docTimer.current = setTimeout(() => {
+          propsRef.current.onDoc(propsRef.current.tab.id, e.getJSON());
+          const text = e.state.doc.textBetween(0, e.state.doc.content.size, " ", " ");
+          setStats({ words: countWords(text), chars: text.length });
+        }, 350);
+      },
+      onTransaction: () => {
+        if (!tickRaf.current) {
+          tickRaf.current = requestAnimationFrame(() => {
+            tickRaf.current = 0;
+            propsRef.current.onTick();
+            updateOverlays();
+          });
         }
-        const processed = processPasteContent(plain, html, pasteMode);
-        if (processed.html && editor) {
-          event.preventDefault();
-          editor.chain().focus().insertContent(processed.html).run();
-          return true;
-        }
-        return false;
       },
     },
-  });
+    []
+  );
 
+  // ---- editörü dışarı ver / kapanışta belgeyi sakla
   useEffect(() => {
-    if (editor && onEditorReady) onEditorReady(editor);
+    if (!editor) return;
+    props.onReady(editor);
+    const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, " ", " ");
+    setStats({ words: countWords(text), chars: text.length });
+    return () => {
+      clearTimeout(docTimer.current);
+      try {
+        propsRef.current.onDoc(propsRef.current.tab.id, editor.getJSON());
+      } catch {
+        /* yok say */
+      }
+      props.onReady(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
 
+  const refreshPages = useCallback(() => {
+    const e: any = editor;
+    if (e && !e.isDestroyed) e.storage.pagination.refresh();
+  }, [editor]);
+
+  // ---- depolama (storage) senkronu
   useEffect(() => {
-    if (editor && editor.getHTML() !== tab.content) {
-      editor.commands.setContent(tab.content, false);
+    const e: any = editor;
+    if (!e) return;
+    e.storage.pagination.layout = { contentH, marginTop: mT, marginBottom: mB, gap: GAP, scale };
+    e.storage.pagination.onPages = (n: number) => setPages(n);
+    refreshPages();
+  }, [editor, contentH, mT, mB, scale, W, refreshPages]);
+
+  useEffect(() => {
+    const e: any = editor;
+    if (!e) return;
+    e.storage.tableLogic.rules = tab.rules;
+    e.storage.variables.variables = props.variables;
+    e.storage.variables.onPopup = (p: PopupState) => setPopup(p.open ? p : null);
+    e.storage.trackChanges.enabled = tab.trackChanges;
+    e.storage.trackChanges.author = cfg.author;
+    e.storage.pasteTools.mode = cfg.defaultPasteMode;
+    e.storage.pasteTools.onPasted = (p: any) => {
+      setPasted(p);
+      setTimeout(() => setPasted((cur: any) => (cur === p ? null : cur)), 7000);
+    };
+    e.view.dispatch(e.state.tr.setMeta("aw-formula", true).setMeta("addToHistory", false));
+  }, [editor, tab.rules, props.variables, tab.trackChanges, cfg.author, cfg.defaultPasteMode]);
+
+  // ---- ölçüler: kaydırma alanı genişliği
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox((b) => ({ ...b, w: el.clientWidth })));
+    ro.observe(el);
+    setBox((b) => ({ ...b, w: el.clientWidth }));
+    return () => ro.disconnect();
+  }, [cfg.showRuler]);
+
+  // ---- üst/alt bilgi yüksekliği (kenar boşluğu otomatik büyür)
+  useLayoutEffect(() => {
+    const h = (k: string) => regionEls.current[k]?.offsetHeight || 0;
+    const top = Math.max(h("h0"), h("h1"));
+    const bot = Math.max(h("f0"), h("f1"));
+    setHdrH((c) => (Math.abs(c.top - top) > 1 || Math.abs(c.bottom - bot) > 1 ? { top, bottom: bot } : c));
+  });
+
+  // ---- yüzen çubuk + tablo köşesi + belge fontu
+  function updateOverlays() {
+    const e: any = editor;
+    if (!e || e.isDestroyed || !areaRef.current) return;
+    const sel = e.state.selection;
+    const isCell = sel.constructor.name === "CellSelection";
+    if (!sel.empty && !isCell && sel.constructor.name === "TextSelection" && e.isFocused) {
+      try {
+        const c = e.view.coordsAtPos(sel.from);
+        setFloat({ x: Math.max(8, Math.min(window.innerWidth - 300, c.left)), y: Math.max(8, c.top - 46) });
+      } catch {
+        setFloat(null);
+      }
+    } else setFloat(null);
+    const info = currentTable(e.state);
+    if (info) {
+      const dom: HTMLElement | null = e.view.nodeDOM(info.pos);
+      const r = dom?.getBoundingClientRect?.();
+      const a = areaRef.current.getBoundingClientRect();
+      if (r) setCorner({ left: (r.left - a.left) / scale - 22, top: (r.top - a.top) / scale });
+      else setCorner(null);
+    } else setCorner(null);
+  }
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const on = () => setBox((b) => ({ ...b, sl: el.scrollLeft }));
+    el.addEventListener("scroll", on, { passive: true });
+    return () => el.removeEventListener("scroll", on);
+  }, []);
+
+  const total = pages;
+  const titleNoExt = tab.title.replace(/\.[^.]+$/, "");
+  const stageW = W * scale;
+  const stageH = (pages * stride - GAP) * scale;
+  const stageLeft = Math.max(0, (box.w - stageW) / 2);
+  const pos = page.numbering.position;
+  const numCol: "left" | "center" | "right" = pos.endsWith("left") ? "left" : pos.endsWith("right") ? "right" : "center";
+  const numInHeader = pos.startsWith("header");
+
+  const sheets = useMemo(() => {
+    const out: React.ReactNode[] = [];
+    for (let i = 0; i < pages; i++) {
+      const n = i + 1;
+      const first = n === 1 && page.differentFirstPage;
+      const hdr = first ? page.firstHeader : page.header;
+      const label = pageLabelFor(n, total, page);
+      const hk = i < 2 ? "h" + i : "hx";
+      const fk = i < 2 ? "f" + i : "fx";
+      out.push(
+        <div key={i} className="aw-sheet" style={{ top: i * stride, width: W, height: H, background: page.pageColor }}>
+          <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, top: cmToPx(page.headerDistance) }}>
+            <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => props.onRegion(first ? "first" : "header")} />
+          </div>
+          <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
+            <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => props.onRegion("footer")} />
+          </div>
+        </div>
+      );
     }
-  }, [tab.id]);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pages, page, W, H, mL, mR, titleNoExt, total]);
 
-  const applyPreset = (preset: TextStylePreset) => {
-    if (!editor) return;
-    let chain = editor.chain().focus();
-    if (preset.fontFamily) chain = chain.setFontFamily(preset.fontFamily);
-    if (preset.align) chain = chain.setTextAlign(preset.align);
-    if (preset.color) chain = chain.setColor(preset.color);
-    if (preset.bold !== undefined) chain = preset.bold ? chain.setBold() : chain.unsetBold();
-    if (preset.italic !== undefined) chain = preset.italic ? chain.setItalic() : chain.unsetItalic();
-    chain.run();
-    setCtxMenu(null);
-  };
-
-  const getSelectedText = () => {
-    if (!editor) return "";
-    const { from, to } = editor.state.selection;
-    return editor.state.doc.textBetween(from, to, " ").trim();
-  };
+  const fontStyle = {
+    "--pt": mT + "px",
+    "--pb": mB + "px",
+    "--pl": mL + "px",
+    "--pr": mR + "px",
+    "--pw": W + "px",
+    "--ph": pages * stride - GAP + "px",
+    "--bf": `"${tab.baseFont}", serif`,
+    "--bs": tab.baseSize + "pt",
+  } as React.CSSProperties;
 
   return (
-    <div
-      className="editor-scroll-area"
-      onClick={() => setCtxMenu(null)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        setCtxMenu({ x: Math.min(e.clientX, window.innerWidth - 230), y: Math.min(e.clientY, window.innerHeight - 280) });
-      }}
-    >
-      <div className="a4-paper" ref={paperRef}>
-        {(tab.pageSettings.headerText || tab.pageSettings.letterheadTitle || tab.pageSettings.logoDataUrl) && (
-          <div className="page-header-preview">
-            {tab.pageSettings.logoDataUrl && (
-              <img src={tab.pageSettings.logoDataUrl} alt="Amblem" className="letterhead-logo" />
-            )}
-            <div>
-              {tab.pageSettings.letterheadTitle && <div className="lh-title">{tab.pageSettings.letterheadTitle}</div>}
-              {tab.pageSettings.letterheadSubtitle && <div className="lh-sub">{tab.pageSettings.letterheadSubtitle}</div>}
+    <div className={"aw-pane" + (props.focused ? " focus" : "")} onMouseDownCapture={props.onFocus} onTouchStartCapture={props.onFocus}>
+      {cfg.showRuler && <Ruler tab={tab} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
+      <div className="aw-scroll" ref={scrollRef}>
+        <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
+          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})` }}>
+            {sheets}
+            <div className="aw-editor" style={fontStyle}>
+              <EditorContent editor={editor} />
             </div>
-            {tab.pageSettings.headerText && <div className="hdr-right">{tab.pageSettings.headerText}</div>}
-          </div>
-        )}
-
-        <EditorContent editor={editor} className="tiptap-body" />
-
-        {(tab.pageSettings.footerText || tab.pageSettings.showPageNumbers) && (
-          <div className="page-footer-preview">
-            <span>{tab.pageSettings.footerText}</span>
-            {tab.pageSettings.showPageNumbers && (
-              <span>
-                Sayfa {tab.pageSettings.startPageNumber}{" "}
-                {tab.pageSettings.excludeFirstPage ? "(İlk sayfa hariç)" : ""}
-              </span>
+            {corner && (
+              <div
+                className="aw-tcorner"
+                style={{ left: corner.left, top: corner.top }}
+                title="Tablo özellikleri"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  props.onTableMenu(r.left, r.bottom + 2);
+                }}
+              >
+                ⊞
+              </div>
             )}
           </div>
-        )}
+        </div>
       </div>
 
-      {ctxMenu && editor && (
-        <div className="context-menu" style={{ top: ctxMenu.y, left: ctxMenu.x }} onClick={(e) => e.stopPropagation()}>
-          <div className="ctx-label">Hızlı İşlemler</div>
-          <button onClick={() => { document.execCommand("copy"); setCtxMenu(null); }}>Kopyala</button>
-          <button onClick={() => {
-            const txt = getSelectedText();
-            if (txt) onAssignVariable(txt);
-            setCtxMenu(null);
-          }}>Seçimi Değişkene Ata</button>
-          <button onClick={() => {
-            const txt = getSelectedText();
-            if (txt) onAddComment(txt);
-            setCtxMenu(null);
-          }}>Yorum Ekle (İnceleme)</button>
-          <button onClick={() => {
-            if (paperRef.current) evaluateTableFormulas(paperRef.current);
-            setCtxMenu(null);
-          }}>Tablo Formüllerini Hesapla</button>
-          <div className="ctx-divider" />
-          <div className="ctx-label">Tanımlı Yazı Biçimleri</div>
-          {stylePresets.map((p) => (
-            <button key={p.id} onClick={() => applyPreset(p)}>{p.name}</button>
+      {float && editor && (
+        <div className="aw-float" style={{ left: float.x, top: float.y }} onMouseDown={(e) => e.preventDefault()}>
+          {props.renderFloat(editor)}
+        </div>
+      )}
+      {popup && popup.open && editor && (
+        <div className="aw-vpop" style={{ left: popup.left, top: popup.top + 4 }} onMouseDown={(e) => e.preventDefault()}>
+          {popup.items.map((it, i) => (
+            <div key={it.kind + it.key} className={"it" + (i === popup.index ? " hl" : "")} onClick={() => chooseFromPopup(editor, it)}>
+              <b>{it.label}</b>
+              <small>{it.preview}</small>
+            </div>
           ))}
         </div>
       )}
+      {pasted && editor && (
+        <div className="aw-pastebar">
+          <span>Yapıştırma:</span>
+          {(["adapt", "plain", "source"] as const).map((m) => (
+            <button key={m} className={"aw-btn" + (pasted.mode === m ? " on" : "")} onClick={() => { repaste(editor, m); setPasted({ ...pasted, mode: m }); }}>
+              {m === "adapt" ? "Uyarla" : m === "plain" ? "Düz metin" : "Kaynak biçimi"}
+            </button>
+          ))}
+          <button className="aw-btn" onClick={() => setPasted(null)}>✕</button>
+        </div>
+      )}
+      {props.dictating && <div className="aw-dict">🎙 {props.dictating}</div>}
+      <div className="aw-status">
+        <span>Sayfa {pages}</span>
+        <span>{stats.words} sözcük</span>
+        <span>{stats.chars} karakter</span>
+        {tab.trackChanges && <span style={{ color: "var(--accent)" }}>● Değişiklik izleme açık</span>}
+        <span className="grow" />
+        <button className="aw-btn" onClick={() => setZoom("fit")} title="Genişliğe sığdır">⤢</button>
+        <button className="aw-btn" onClick={() => setZoom(Math.max(0.3, Math.round((scale - 0.1) * 10) / 10))}>−</button>
+        <input type="range" min={30} max={250} value={Math.round(scale * 100)} onChange={(e) => setZoom(parseInt(e.target.value, 10) / 100)} />
+        <button className="aw-btn" onClick={() => setZoom(Math.min(2.5, Math.round((scale + 0.1) * 10) / 10))}>+</button>
+        <span style={{ width: 38, textAlign: "right" }}>%{Math.round(scale * 100)}</span>
+      </div>
     </div>
   );
-};
+}

@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "_aciklama": "Bu dosya uygulamayı yeniden derlemeden menü, kısayol, stil ve yazı tiplerini değiştirmek içindir. Ayarlar > Uzak yapılandırma bölümüne bu dosyanın ham (raw.githubusercontent.com) adresini yazın. Kullanmak istemediğiniz alanları silebilirsiniz.",
+  "defaultFont": "Times New Roman",
+  "defaultSize": 12,
+  "stylePresets": [
+    { "id": "s_normal", "name": "Normal", "block": "paragraph" },
+    { "id": "s_h1", "name": "Başlık 1", "block": "h1" },
+    { "id": "s_h2", "name": "Başlık 2", "block": "h2" },
+    { "id": "s_h3", "name": "Başlık 3", "block": "h3" },
+    { "id": "s_resmi", "name": "Resmi Metin", "block": "paragraph", "fontFamily": "Times New Roman", "fontSize": "12pt", "align": "justify", "lineHeight": 1.5, "firstLine": 1.25 },
+    { "id": "s_bulgu", "name": "Bilirkişi Bulgu", "block": "paragraph", "fontFamily": "Times New Roman", "fontSize": "12pt", "align": "justify", "lineHeight": 1.5, "bold": true },
+    { "id": "s_madde11", "name": "Madde 1.1 1.2", "block": "ordered", "listStyle": "legal" },
+    { "id": "s_maddea", "name": "Madde a) b) c)", "block": "ordered", "listStyle": "lower-alpha-paren" }
+  ]
+}

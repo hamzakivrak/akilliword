@@ -1,0 +1,203 @@
+import type { TextStylePreset } from "../types";
+import { activeCell, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells } from "./tables";
+
+/** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
+export type Ed = any;
+
+export const ch = (e: Ed) => e.chain().focus();
+
+export function currentFont(e: Ed): string {
+  return e.getAttributes("textStyle").fontFamily?.split(",")[0].replace(/["']/g, "").trim() || "";
+}
+export function currentSizePt(e: Ed): string {
+  const s = e.getAttributes("textStyle").fontSize;
+  return s ? String(parseFloat(s)) : "";
+}
+
+export function setFont(e: Ed, family: string) {
+  if (!family) ch(e).unsetFontFamily().run();
+  else ch(e).setFontFamily(`"${family}"`).run();
+}
+export function setSize(e: Ed, pt: number | string) {
+  if (!pt) ch(e).unsetFontSize().run();
+  else ch(e).setFontSize(`${pt}pt`).run();
+}
+export function stepSize(e: Ed, sizes: number[], dir: 1 | -1, baseSize: number) {
+  const cur = parseFloat(currentSizePt(e)) || baseSize;
+  let next = cur;
+  if (dir > 0) next = sizes.find((s) => s > cur) ?? cur + 2;
+  else next = [...sizes].reverse().find((s) => s < cur) ?? Math.max(1, cur - 1);
+  setSize(e, next);
+}
+
+/** Boş seçimde paragrafın tamamını geçici olarak seçip işlemi uygular, imleci geri koyar. */
+export function withBlockRange(e: Ed, fn: () => void) {
+  const { state, view } = e;
+  const sel = state.selection;
+  if (!sel.empty) {
+    fn();
+    return;
+  }
+  const $from = sel.$from;
+  const start = $from.start();
+  const end = $from.end();
+  if (start === end) {
+    fn();
+    return;
+  }
+  const TS = sel.constructor as any;
+  view.dispatch(state.tr.setSelection(TS.create(state.doc, start, end)));
+  fn();
+  const s2 = e.state;
+  view.dispatch(s2.tr.setSelection(TS.create(s2.doc, Math.min(sel.from, s2.doc.content.size))));
+}
+
+export function applyPreset(e: Ed, p: TextStylePreset) {
+  const c = e.chain().focus();
+  if (p.block === "h1") c.setHeading({ level: 1 });
+  else if (p.block === "h2") c.setHeading({ level: 2 });
+  else if (p.block === "h3") c.setHeading({ level: 3 });
+  else if (p.block === "paragraph") c.setParagraph();
+  c.run();
+  if (p.block === "bullet") e.commands.setListStyle(p.listStyle || "disc", "bullet");
+  if (p.block === "ordered") e.commands.setListStyle(p.listStyle || "decimal", "ordered");
+
+  const hasInline = p.fontFamily || p.fontSize || p.color || p.bold !== undefined || p.italic !== undefined || p.underline !== undefined;
+  if (hasInline || p.block === "paragraph") {
+    withBlockRange(e, () => {
+      const cc = e.chain().focus();
+      if (p.block === "paragraph" && !hasInline) cc.unsetAllMarks();
+      if (p.fontFamily) cc.setFontFamily(`"${p.fontFamily}"`);
+      if (p.fontSize) cc.setFontSize(p.fontSize);
+      if (p.color) cc.setColor(p.color);
+      if (p.bold) cc.setBold();
+      else if (p.block === "paragraph") cc.unsetBold();
+      if (p.italic) cc.setItalic();
+      else if (p.block === "paragraph") cc.unsetItalic();
+      if (p.underline) cc.setUnderline();
+      else if (p.block === "paragraph") cc.unsetUnderline();
+      cc.run();
+    });
+  }
+  const pc = e.chain().focus();
+  if (p.align) pc.setTextAlign(p.align);
+  else if (p.block === "paragraph") pc.unsetTextAlign();
+  pc.run();
+  if (p.lineHeight !== undefined || p.block === "paragraph") e.commands.setLineHeight(p.lineHeight ? String(p.lineHeight) : null);
+  if (p.firstLine !== undefined || p.block === "paragraph") e.commands.setFirstLine(p.firstLine || null);
+}
+
+/** İmlecin/seçimin biçiminden yeni bir stil ön ayarı üretir. */
+export function captureStyle(e: Ed, name: string): TextStylePreset {
+  const ts = e.getAttributes("textStyle");
+  const par = e.isActive("heading") ? e.getAttributes("heading") : e.getAttributes("paragraph");
+  let block: TextStylePreset["block"] = "paragraph";
+  for (const l of [1, 2, 3] as const) if (e.isActive("heading", { level: l })) block = ("h" + l) as any;
+  let listStyle: string | undefined;
+  if (e.isActive("orderedList")) {
+    block = "ordered";
+    listStyle = e.getAttributes("orderedList").listStyle || "decimal";
+  } else if (e.isActive("bulletList")) {
+    block = "bullet";
+    listStyle = e.getAttributes("bulletList").listStyle || "disc";
+  }
+  const p: TextStylePreset = { id: "s_" + Date.now().toString(36), name, block };
+  if (listStyle) p.listStyle = listStyle;
+  if (ts.fontFamily) p.fontFamily = ts.fontFamily.split(",")[0].replace(/["']/g, "").trim();
+  if (ts.fontSize) p.fontSize = ts.fontSize;
+  if (ts.color) p.color = ts.color;
+  if (e.isActive("bold")) p.bold = true;
+  if (e.isActive("italic")) p.italic = true;
+  if (e.isActive("underline")) p.underline = true;
+  if (par.textAlign) p.align = par.textAlign;
+  if (par.lineHeight) p.lineHeight = parseFloat(par.lineHeight);
+  if (par.firstLine) p.firstLine = Number(par.firstLine);
+  return p;
+}
+
+export function selectedText(e: Ed): string {
+  const { from, to } = e.state.selection;
+  if (from === to) return "";
+  return e.state.doc.textBetween(from, to, "\n\n", "\n");
+}
+
+/** Yapay zeka çıktısını seçimin yerine koyar veya altına ekler. */
+export function insertAiText(e: Ed, text: string, mode: "replace" | "after") {
+  const clean = text.replace(/\r\n?/g, "\n").trim();
+  if (!clean) return;
+  const paras = clean.split(/\n{2,}/);
+  const { state, view } = e;
+  const { from, to, $to } = state.selection;
+  if (mode === "replace" && paras.length === 1) {
+    const lines = paras[0].split("\n");
+    if (lines.length === 1) {
+      view.dispatch(state.tr.insertText(lines[0], from, to).scrollIntoView());
+      view.focus();
+      return;
+    }
+  }
+  const content = paras.map((p) => ({
+    type: "paragraph",
+    content: p.split("\n").flatMap((ln, i) => (i ? [{ type: "hardBreak" }, ...(ln ? [{ type: "text", text: ln }] : [])] : ln ? [{ type: "text", text: ln }] : [])),
+  }));
+  if (mode === "replace") e.chain().focus().insertContentAt({ from, to }, content).run();
+  else e.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0) || to, content).run();
+}
+
+/** Sesli yazma / kısa metin ekleme: satır sonlarını sert satır sonuna çevirir. */
+export function insertDictated(e: Ed, text: string) {
+  const parts = text.split("\n");
+  const nodes: any[] = [];
+  parts.forEach((p, i) => {
+    if (i > 0) nodes.push({ type: "hardBreak" });
+    if (p) nodes.push({ type: "text", text: p });
+  });
+  e.chain().focus().insertContent(nodes).run();
+}
+
+export function charBeforeEndsSentence(e: Ed): boolean {
+  const { $from } = e.state.selection;
+  const t = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼").trimEnd();
+  return t === "" || /[.!?…]$/.test(t);
+}
+
+export interface Op {
+  id: string;
+  label: string;
+  run: () => void;
+  danger?: boolean;
+  sep?: boolean;
+}
+
+/** Tablo işlemleri: sağ tık menüsü, köşe menüsü ve araç çubuğu ortak kullanır. */
+export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void; rules: () => void; border: () => void; color: () => void; textWidthPx: number }): Op[] {
+  const c = () => e.chain().focus();
+  const cell = activeCell(e);
+  const hasFormula = !!cell?.node.attrs.formula;
+  return [
+    { id: "rowAbove", label: "Üstüne satır ekle", run: () => c().addRowBefore().run() },
+    { id: "rowBelow", label: "Altına satır ekle", run: () => c().addRowAfter().run() },
+    { id: "colLeft", label: "Soluna sütun ekle", run: () => c().addColumnBefore().run() },
+    { id: "colRight", label: "Sağına sütun ekle", run: () => c().addColumnAfter().run() },
+    { id: "delRow", label: "Satırı sil", run: () => c().deleteRow().run(), sep: true },
+    { id: "delCol", label: "Sütunu sil", run: () => c().deleteColumn().run() },
+    { id: "merge", label: "Hücreleri birleştir", run: () => c().mergeCells().run(), sep: true },
+    { id: "split", label: "Hücreyi böl", run: () => c().splitCell().run() },
+    { id: "header", label: "Başlık satırı aç/kapat", run: () => c().toggleHeaderRow().run() },
+    { id: "bg", label: "Hücre rengi…", run: ask.color, sep: true },
+    { id: "border", label: "Kenarlık…", run: ask.border },
+    { id: "vtop", label: "Dikey hizala: üst", run: () => c().setCellAttribute("vAlign", "top").run() },
+    { id: "vmid", label: "Dikey hizala: orta", run: () => c().setCellAttribute("vAlign", "middle").run() },
+    { id: "vbot", label: "Dikey hizala: alt", run: () => c().setCellAttribute("vAlign", "bottom").run() },
+    { id: "fitWin", label: "Pencereye sığdır", run: () => fitToWindow(e, ask.textWidthPx), sep: true },
+    { id: "fitCont", label: "İçeriğe sığdır", run: () => fitToContent(e, ask.textWidthPx) },
+    { id: "eq", label: "Sütunları eşitle", run: () => equalColumns(e) },
+    { id: "formula", label: hasFormula ? "Formülü düzenle…" : "Formül ekle…", run: ask.formula, sep: true },
+    { id: "noformula", label: "Formülü kaldır", run: () => c().setCellAttribute("formula", null).run() },
+    { id: "keyword", label: "Anahtar kelime ata…", run: ask.keyword },
+    { id: "rules", label: "Koşullu kurallar…", run: ask.rules },
+    { id: "delTable", label: "Tabloyu sil", run: () => c().deleteTable().run(), danger: true, sep: true },
+  ];
+}
+
+export { currentTable, setAllCells };

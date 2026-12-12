@@ -1,0 +1,771 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  CommentRangeEnd,
+  CommentRangeStart,
+  CommentReference,
+  DeletedTextRun,
+  Document,
+  ExternalHyperlink,
+  Footer,
+  Header,
+  HeadingLevel,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
+  ImageRun,
+  InsertedTextRun,
+  LevelFormat,
+  LineRuleType,
+  PageNumber,
+  PageOrientation,
+  Paragraph,
+  ParagraphChild,
+  ShadingType,
+  Table,
+  TableCell,
+  TableLayoutType,
+  TableRow,
+  TabStopType,
+  TextRun,
+  TextWrappingSide,
+  TextWrappingType,
+  VerticalAlign,
+  VerticalPositionRelativeFrom,
+  WidthType,
+  Tab,
+} from "docx";
+import type { CondRule, JNode, PageSettings, Region, ReviewComment } from "../types";
+import { dataUrlToBytes, imageSize } from "./imageUtil";
+import { pageDims, cmToTwip, PX_PER_CM, defaultPageSettings } from "./units";
+import { parseNumber, ruleMatches } from "./formula";
+import type { ShapeAttrs } from "./shapes";
+
+export interface ExportInput {
+  title: string;
+  doc: JNode;
+  page: PageSettings;
+  comments: ReviewComment[];
+  rules: CondRule[];
+  baseFont: string;
+  baseSize: number;
+  author: string;
+}
+
+export interface Raster {
+  data: Uint8Array;
+  width: number;
+  height: number;
+}
+
+export interface ExportOptions {
+  rasterizeShape?: (a: ShapeAttrs, text: string) => Promise<Raster | null>;
+}
+
+// ---------- yardımcılar ----------
+
+export function cssColorToHex(c?: string | null): string | undefined {
+  if (!c) return undefined;
+  const s = c.trim();
+  let m = s.match(/^#([0-9a-f]{6})$/i);
+  if (m) return m[1].toUpperCase();
+  m = s.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (m) return (m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toUpperCase();
+  m = s.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+  if (m) return [m[1], m[2], m[3]].map((x) => Math.min(255, parseInt(x, 10)).toString(16).padStart(2, "0")).join("").toUpperCase();
+  return undefined;
+}
+
+export function toPt(size?: string | number | null): number | undefined {
+  if (size === undefined || size === null || size === "") return undefined;
+  if (typeof size === "number") return size;
+  const m = String(size).match(/^([\d.]+)\s*(pt|px)?$/i);
+  if (!m) return undefined;
+  const v = parseFloat(m[1]);
+  return (m[2] || "pt").toLowerCase() === "px" ? v * 0.75 : v;
+}
+
+export function firstFont(css?: string | null): string | undefined {
+  if (!css) return undefined;
+  const f = css.split(",")[0].replace(/["']/g, "").trim();
+  return f || undefined;
+}
+
+const alignOf = (a?: string | null) =>
+  a === "center" ? AlignmentType.CENTER : a === "right" ? AlignmentType.RIGHT : a === "justify" ? AlignmentType.JUSTIFIED : a === "left" ? AlignmentType.LEFT : undefined;
+
+const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
+
+interface NumCfg {
+  reference: string;
+  levels: any[];
+}
+
+interface Ctx {
+  input: ExportInput;
+  numbering: NumCfg[];
+  textWidthTw: number;
+  raster: Map<JNode, Raster>;
+  commentIds: Map<string, number>;
+  pendingPageBreak: boolean;
+  seq: number;
+}
+
+const BULLET_CHARS: Record<string, string> = { disc: "•", circle: "◦", square: "▪", dash: "–", arrow: "➤", check: "✓" };
+const DEFAULT_BULLETS = ["•", "◦", "▪"];
+
+function levelFor(style: string, level: number, start: number, leftTw: number): any {
+  const base = { level, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: leftTw, hanging: 360 } } } } as any;
+  const n = level + 1;
+  const legalText = Array.from({ length: n }, (_, i) => `%${i + 1}`).join(".") + (level === 0 ? "." : "");
+  switch (style) {
+    case "decimal-paren":
+      return { ...base, format: LevelFormat.DECIMAL, text: `%${n})`, start };
+    case "lower-alpha":
+      return { ...base, format: LevelFormat.LOWER_LETTER, text: `%${n}.`, start };
+    case "lower-alpha-paren":
+      return { ...base, format: LevelFormat.LOWER_LETTER, text: `%${n})`, start };
+    case "upper-alpha":
+      return { ...base, format: LevelFormat.UPPER_LETTER, text: `%${n}.`, start };
+    case "lower-roman":
+      return { ...base, format: LevelFormat.LOWER_ROMAN, text: `%${n}.`, start };
+    case "upper-roman":
+      return { ...base, format: LevelFormat.UPPER_ROMAN, text: `%${n}.`, start };
+    case "legal":
+      return { ...base, format: LevelFormat.DECIMAL, text: legalText, start: level === 0 ? start : 1 };
+    case "outline": {
+      const fmts = [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN];
+      return { ...base, format: fmts[level % 3], text: `%${n}.`, start: level === 0 ? start : 1 };
+    }
+    default:
+      return { ...base, format: LevelFormat.DECIMAL, text: `%${n}.`, start };
+  }
+}
+
+// ---------- satır içi ----------
+
+interface RunStyle {
+  bold?: boolean;
+  italics?: boolean;
+  underline?: { type: any };
+  strike?: boolean;
+  color?: string;
+  size?: number;
+  font?: string;
+  shading?: { type: any; fill: string; color: string };
+  superScript?: boolean;
+  subScript?: boolean;
+}
+
+function styleFromMarks(marks: JNode["marks"], extra?: { bold?: boolean; color?: string; bg?: string }): { style: RunStyle; link?: string; ins?: any; del?: any; comment?: string } {
+  const s: RunStyle = {};
+  let link: string | undefined;
+  let ins: any;
+  let del: any;
+  let comment: string | undefined;
+  for (const m of marks || []) {
+    const a = m.attrs || {};
+    switch (m.type) {
+      case "bold":
+        s.bold = true;
+        break;
+      case "italic":
+        s.italics = true;
+        break;
+      case "underline":
+        s.underline = { type: "single" };
+        break;
+      case "strike":
+        s.strike = true;
+        break;
+      case "subscript":
+        s.subScript = true;
+        break;
+      case "superscript":
+        s.superScript = true;
+        break;
+      case "textStyle": {
+        const c = cssColorToHex(a.color);
+        if (c) s.color = c;
+        const f = firstFont(a.fontFamily);
+        if (f) s.font = f;
+        const pt = toPt(a.fontSize);
+        if (pt) s.size = Math.round(pt * 2);
+        break;
+      }
+      case "highlight": {
+        const c = cssColorToHex(a.color) || "FFFF00";
+        s.shading = { type: ShadingType.CLEAR, fill: c, color: "auto" };
+        break;
+      }
+      case "link":
+        link = a.href;
+        break;
+      case "insertion":
+        ins = a;
+        break;
+      case "deletion":
+        del = a;
+        break;
+      case "comment":
+        comment = a.commentId;
+        break;
+    }
+  }
+  if (extra?.bold) s.bold = true;
+  if (extra?.color && !s.color) s.color = extra.color;
+  if (extra?.bg && !s.shading) s.shading = { type: ShadingType.CLEAR, fill: extra.bg, color: "auto" };
+  return { style: s, link, ins, del, comment };
+}
+
+function numId(ctx: Ctx, id: string): number {
+  let n = ctx.commentIds.get(id);
+  if (n === undefined) {
+    n = ctx.commentIds.size;
+    ctx.commentIds.set(id, n);
+  }
+  return n;
+}
+
+interface CellFx {
+  bold?: boolean;
+  color?: string;
+  bg?: string;
+}
+
+function inlineChildren(nodes: JNode[] | undefined, ctx: Ctx, fx?: CellFx): ParagraphChild[] {
+  const out: ParagraphChild[] = [];
+  let openComment: string | undefined;
+  const closeComment = () => {
+    if (openComment !== undefined) {
+      const id = numId(ctx, openComment);
+      out.push(new CommentRangeEnd(id));
+      out.push(new TextRun({ children: [new CommentReference(id)] }));
+      openComment = undefined;
+    }
+  };
+
+  for (let n of nodes || []) {
+    if (n.type === "image") {
+      out.push(imageRun(n));
+      continue;
+    }
+    if (n.type === "tableRef") n = { type: "text", text: String(n.attrs?.text ?? "") };
+    if (n.type === "hardBreak") {
+      out.push(new TextRun({ break: 1 }));
+      continue;
+    }
+    if (n.type !== "text" || n.text === undefined) continue;
+    const { style, link, ins, del, comment } = styleFromMarks(n.marks, fx);
+    if (comment !== openComment) {
+      closeComment();
+      if (comment !== undefined) {
+        out.push(new CommentRangeStart(numId(ctx, comment)));
+        openComment = comment;
+      }
+    }
+    const parts = n.text.split("\t");
+    const runs: ParagraphChild[] = [];
+    parts.forEach((part, i) => {
+      if (i > 0) runs.push(mkRun({ ...style, children: [new Tab()] } as any, ins, del, ctx));
+      if (part) runs.push(mkRun({ ...style, text: part } as any, ins, del, ctx));
+    });
+    if (link) out.push(new ExternalHyperlink({ link, children: runs as any }));
+    else out.push(...runs);
+  }
+  closeComment();
+  return out;
+}
+
+function mkRun(opts: any, ins: any, del: any, ctx: Ctx): ParagraphChild {
+  if (del) return new DeletedTextRun({ ...opts, id: ++ctx.seq, author: del.author || "Yazar", date: del.date || new Date().toISOString() });
+  if (ins) return new InsertedTextRun({ ...opts, id: ++ctx.seq, author: ins.author || "Yazar", date: ins.date || new Date().toISOString() });
+  return new TextRun(opts);
+}
+
+// ---------- bloklar ----------
+
+function paragraphOpts(node: JNode, extra: { numbering?: { reference: string; level: number }; left?: number } = {}): any {
+  const a = node.attrs || {};
+  const o: any = {};
+  const al = alignOf(a.textAlign);
+  if (al) o.alignment = al;
+  const line = a.lineHeight ? Math.round(parseFloat(a.lineHeight) * 240) : undefined;
+  if (line && Number.isFinite(line)) o.spacing = { line, lineRule: LineRuleType.AUTO };
+  const left = (a.indent ? Math.round(parseFloat(a.indent) * 567) : 0) + (extra.left || 0);
+  const first = a.firstLine ? Math.round(parseFloat(a.firstLine) * 567) : 0;
+  if (left || first) o.indent = { left: left || undefined, firstLine: first || undefined };
+  if (extra.numbering) o.numbering = extra.numbering;
+  return o;
+}
+
+function cellText(n: JNode): string {
+  if (n.type === "text") return n.text || "";
+  return (n.content || []).map(cellText).join(n.type === "paragraph" ? "" : " ");
+}
+
+async function blocks(nodes: JNode[] | undefined, ctx: Ctx, opts: { fx?: CellFx; listLeft?: number } = {}): Promise<(Paragraph | Table)[]> {
+  const out: (Paragraph | Table)[] = [];
+  for (const node of nodes || []) {
+    out.push(...(await block(node, ctx, opts)));
+  }
+  return out;
+}
+
+async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: number } = {}): Promise<(Paragraph | Table)[]> {
+  const pb = ctx.pendingPageBreak;
+  ctx.pendingPageBreak = false;
+  const withBreak = (o: any) => (pb ? { ...o, pageBreakBefore: true } : o);
+
+  switch (node.type) {
+    case "paragraph": {
+      const o = paragraphOpts(node, { left: opts.listLeft });
+      return [new Paragraph(withBreak({ ...o, children: inlineChildren(node.content, ctx, opts.fx) }))];
+    }
+    case "heading": {
+      const lvl = Math.min(6, Math.max(1, node.attrs?.level || 1));
+      const o = paragraphOpts(node);
+      return [new Paragraph(withBreak({ ...o, heading: HEADINGS[lvl - 1], children: inlineChildren(node.content, ctx, opts.fx) }))];
+    }
+    case "pageBreak": {
+      ctx.pendingPageBreak = true;
+      return [];
+    }
+    case "horizontalRule":
+      return [new Paragraph(withBreak({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: "808080", space: 1 } }, children: [] }))];
+    case "blockquote": {
+      const inner = await blocks(node.content, ctx, { ...opts, listLeft: (opts.listLeft || 0) + 567 });
+      return inner;
+    }
+    case "codeBlock": {
+      const text = (node.content || []).map((c) => c.text || "").join("");
+      return text.split("\n").map(
+        (ln, i) =>
+          new Paragraph(
+            withBreak(i === 0 ? { shading: { type: ShadingType.CLEAR, fill: "F3F4F6", color: "auto" }, children: [new TextRun({ text: ln, font: "Courier New", size: 20 })] } : { shading: { type: ShadingType.CLEAR, fill: "F3F4F6", color: "auto" }, children: [new TextRun({ text: ln, font: "Courier New", size: 20 })] })
+          )
+      );
+    }
+    case "bulletList":
+    case "orderedList":
+      return list(node, ctx, 0, undefined, opts);
+    case "table":
+      return [await table(node, ctx)];
+    case "image":
+      return [imageParagraph(node, ctx, withBreak)];
+    case "shape":
+      return [shapeParagraph(node, ctx, withBreak)];
+    default:
+      return [];
+  }
+}
+
+// --- listeler ---
+
+interface ListAnc {
+  ref: string;
+  style: string;
+  baseDepth: number;
+}
+
+async function list(node: JNode, ctx: Ctx, depth: number, anc: ListAnc | undefined, opts: { fx?: CellFx; listLeft?: number }): Promise<(Paragraph | Table)[]> {
+  const ordered = node.type === "orderedList";
+  const rawStyle: string | undefined = node.attrs?.listStyle || undefined;
+  let style = rawStyle || (ordered ? "decimal" : "");
+  // çok düzeyli stiller alt listelere aktarılır (CSS ile aynı davranış)
+  let ref: string;
+  let level: number;
+  let sharedAnc = anc;
+  if (ordered && anc && (anc.style === "legal" || anc.style === "outline")) {
+    style = anc.style;
+    ref = anc.ref;
+    level = depth - anc.baseDepth;
+  } else {
+    const start = ordered ? Number(node.attrs?.start) || 1 : 1;
+    ref = `list-${ctx.numbering.length + 1}`;
+    const leftTw = 720 + depth * 540 + (opts.listLeft || 0);
+    const levels: any[] = [];
+    if (ordered) {
+      const multi = style === "legal" || style === "outline";
+      for (let l = 0; l < (multi ? 9 : 1); l++) levels.push(levelFor(style, l, l === 0 ? start : 1, 720 + (multi ? l : 0) * 540 + (opts.listLeft || 0)));
+      if (!multi) levels[0] = levelFor(style, 0, start, leftTw);
+      if (multi) sharedAnc = { ref, style, baseDepth: depth };
+      else sharedAnc = undefined;
+    } else {
+      const ch = BULLET_CHARS[style] || DEFAULT_BULLETS[depth % 3];
+      levels.push({ level: 0, format: LevelFormat.BULLET, text: ch, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: leftTw, hanging: 360 } } } });
+      sharedAnc = undefined;
+    }
+    ctx.numbering.push({ reference: ref, levels });
+    level = 0;
+  }
+
+  const out: (Paragraph | Table)[] = [];
+  for (const item of node.content || []) {
+    let first = true;
+    for (const child of item.content || []) {
+      if (child.type === "bulletList" || child.type === "orderedList") {
+        out.push(...(await list(child, ctx, depth + 1, sharedAnc, opts)));
+      } else if (child.type === "paragraph" && first) {
+        const o = paragraphOpts(child);
+        const pb = ctx.pendingPageBreak;
+        ctx.pendingPageBreak = false;
+        out.push(new Paragraph({ ...o, ...(pb ? { pageBreakBefore: true } : {}), numbering: { reference: ref, level }, children: inlineChildren(child.content, ctx, opts.fx) }));
+        first = false;
+      } else {
+        out.push(...(await block(child, ctx, { ...opts, listLeft: (opts.listLeft || 0) + 720 + depth * 540 })));
+        first = false;
+      }
+    }
+  }
+  return out;
+}
+
+// --- tablo ---
+
+async function table(node: JNode, ctx: Ctx): Promise<Table> {
+  const rowsJ = node.content || [];
+  const cols = Math.max(1, (rowsJ[0]?.content || []).reduce((s, c) => s + (c.attrs?.colspan || 1), 0));
+  const widthsPx: (number | undefined)[] = Array(cols).fill(undefined);
+
+  // her satırdaki hücrelerin sütun konumunu rowspan'ı hesaba katarak bul
+  const occupied: boolean[][] = rowsJ.map(() => Array(cols).fill(false));
+  const placed: { r: number; c: number; cell: JNode }[] = [];
+  rowsJ.forEach((row, r) => {
+    let c = 0;
+    for (const cell of row.content || []) {
+      while (c < cols && occupied[r][c]) c++;
+      const cs = cell.attrs?.colspan || 1;
+      const rs = cell.attrs?.rowspan || 1;
+      for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) if (occupied[r + dr]) occupied[r + dr][c + dc] = true;
+      const cw: number[] | null = cell.attrs?.colwidth;
+      if (cw && cw.length) cw.forEach((w, k) => { if (w && c + k < cols && widthsPx[c + k] === undefined) widthsPx[c + k] = w; });
+      placed.push({ r, c, cell });
+      c += cs;
+    }
+  });
+
+  const textPx = ctx.textWidthTw / 15;
+  const known = widthsPx.filter((w): w is number => !!w);
+  const unknownCount = cols - known.length;
+  const knownSum = known.reduce((a, b) => a + b, 0);
+  const fill = unknownCount > 0 ? Math.max(40, (textPx - knownSum) / unknownCount) : 0;
+  let colPx = widthsPx.map((w) => w ?? fill);
+  const sum = colPx.reduce((a, b) => a + b, 0);
+  if (sum > textPx) colPx = colPx.map((w) => (w * textPx) / sum);
+  const colTw = colPx.map((w) => Math.round(w * 15));
+
+  const trs: TableRow[] = [];
+  for (let r = 0; r < rowsJ.length; r++) {
+    const cells: TableCell[] = [];
+    for (const p of placed.filter((x) => x.r === r)) {
+      const { cell, c } = p;
+      const a = cell.attrs || {};
+      const cs = a.colspan || 1;
+      const isHead = cell.type === "tableHeader";
+      const text = cellText(cell).trim();
+      const num = parseNumber(text);
+      const fx: CellFx = {};
+      if (isHead) fx.bold = true;
+      for (const rule of ctx.input.rules) {
+        if (num !== null && ruleMatches(rule.op, rule.value, num)) {
+          if (rule.color) fx.color = cssColorToHex(rule.color);
+          if (rule.bold) fx.bold = true;
+          if (rule.bg) fx.bg = cssColorToHex(rule.bg);
+        }
+      }
+      const bgHex = fx.bg || cssColorToHex(a.background) || (isHead ? "F3F4F6" : undefined);
+      let inner = await blocks(cell.content, ctx, { fx: { bold: fx.bold, color: fx.color } });
+      if (inner.length === 0 || inner[inner.length - 1] instanceof Table) inner.push(new Paragraph({ children: [] }));
+      const bw = a.borderWidth === undefined || a.borderWidth === null || a.borderWidth === "" ? 1 : Number(a.borderWidth);
+      const bcol = cssColorToHex(a.borderColor) || "A0A0A0";
+      const border = bw <= 0 ? { style: BorderStyle.NONE, size: 0, color: "auto" } : { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(bw * 6)), color: bcol };
+      let w = 0;
+      for (let k = 0; k < cs; k++) w += colTw[c + k] ?? 0;
+      cells.push(
+        new TableCell({
+          children: inner as any,
+          width: { size: Math.max(w, 200), type: WidthType.DXA },
+          columnSpan: cs > 1 ? cs : undefined,
+          rowSpan: (a.rowspan || 1) > 1 ? a.rowspan : undefined,
+          shading: bgHex ? { type: ShadingType.CLEAR, fill: bgHex, color: "auto" } : undefined,
+          verticalAlign: a.vAlign === "middle" || a.vAlign === "center" ? VerticalAlign.CENTER : a.vAlign === "bottom" ? VerticalAlign.BOTTOM : undefined,
+          borders: { top: border, bottom: border, left: border, right: border },
+        } as any)
+      );
+    }
+    const isHeaderRow = r === 0 && (rowsJ[r].content || []).length > 0 && (rowsJ[r].content || []).every((c) => c.type === "tableHeader");
+    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}) }));
+  }
+  return new Table({
+    rows: trs,
+    columnWidths: colTw,
+    width: { size: colTw.reduce((a, b) => a + b, 0), type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+  });
+}
+
+// --- görsel & şekil ---
+
+const IMG_TYPES: Record<string, "png" | "jpg" | "gif" | "bmp"> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/bmp": "bmp" };
+
+function imageRun(node: JNode): ParagraphChild {
+  const a = node.attrs || {};
+  const parsed = typeof a.src === "string" ? dataUrlToBytes(a.src) : null;
+  const type = parsed ? IMG_TYPES[parsed.mime] : undefined;
+  if (!parsed || !type) return new TextRun({ text: "[Görsel]", italics: true, color: "888888" });
+  const dims = imageSize(parsed.bytes);
+  const width = Math.max(10, Math.round(Number(a.width) || dims?.width || 300));
+  const ratio = dims ? dims.height / dims.width : Number(a.height) && Number(a.width) ? Number(a.height) / Number(a.width) : 0.66;
+  const height = Math.max(10, Math.round(width * ratio));
+  const align = a.align as string | undefined;
+  const floating =
+    align === "float-left" || align === "float-right"
+      ? {
+          horizontalPosition: { relative: HorizontalPositionRelativeFrom.MARGIN, align: align === "float-left" ? HorizontalPositionAlign.LEFT : HorizontalPositionAlign.RIGHT },
+          verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+          wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
+          margins: { left: 114300, right: 114300, top: 0, bottom: 0 },
+        }
+      : undefined;
+  return new ImageRun({
+    type,
+    data: parsed.bytes,
+    transformation: { width, height, rotation: a.rotate ? Number(a.rotate) : undefined },
+    floating,
+    altText: { title: a.alt || "Görsel", description: a.alt || "Görsel", name: "Görsel" },
+  } as any);
+}
+
+function imageParagraph(node: JNode, ctx: Ctx, withBreak: (o: any) => any): Paragraph {
+  return new Paragraph(withBreak({ children: [imageRun(node)] }));
+}
+
+function shapeParagraph(node: JNode, ctx: Ctx, withBreak: (o: any) => any): Paragraph {
+  const a = node.attrs || {};
+  const text = (node.content || []).map((c) => c.text || "").join("");
+  const r = ctx.raster.get(node);
+  const al = a.align === "center" ? AlignmentType.CENTER : a.align === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT;
+  if (!r) return new Paragraph(withBreak({ alignment: al, children: [new TextRun({ text: text ? `[${text}]` : "[Şekil]", italics: true })] }));
+  return new Paragraph(
+    withBreak({ alignment: al, children: [new ImageRun({ type: "png", data: r.data, transformation: { width: Number(a.width) || r.width, height: Number(a.height) || r.height }, altText: { title: "Şekil", description: text || "Şekil", name: "Şekil" } } as any)] })
+  );
+}
+
+// ---------- üst / alt bilgi ----------
+
+function numberingTemplate(fmt: PageSettings["numbering"]["format"]): string {
+  switch (fmt) {
+    case "Sayfa 1":
+      return "Sayfa {sayfa}";
+    case "1 / N":
+      return "{sayfa} / {toplam}";
+    case "Sayfa 1 / N":
+      return "Sayfa {sayfa} / {toplam}";
+    case "- 1 -":
+      return "- {sayfa} -";
+    default:
+      return "{sayfa}";
+  }
+}
+
+function tokenRuns(text: string, title: string, size: number, color?: string): ParagraphChild[] {
+  const out: ParagraphChild[] = [];
+  const re = /\{(sayfa|toplam|tarih|baslik)\}/gi;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  const base = { size: Math.round(size * 2), color: cssColorToHex(color) };
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(new TextRun({ ...base, text: text.slice(last, m.index) }));
+    const k = m[1].toLowerCase();
+    if (k === "sayfa") out.push(new TextRun({ ...base, children: [PageNumber.CURRENT] }));
+    else if (k === "toplam") out.push(new TextRun({ ...base, children: [PageNumber.TOTAL_PAGES] }));
+    else if (k === "tarih") out.push(new TextRun({ ...base, text: new Date().toLocaleDateString("tr-TR") }));
+    else out.push(new TextRun({ ...base, text: title.replace(/\.[^.]+$/, "") }));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(new TextRun({ ...base, text: text.slice(last) }));
+  return out;
+}
+
+function regionIsEmpty(r: Region): boolean {
+  return !r.left && !r.center && !r.right && !r.image && !r.title && !r.subtitle;
+}
+
+function regionParagraphs(region: Region, injectNumber: { col: "left" | "center" | "right"; text: string } | null, input: ExportInput, textWidthTw: number): Paragraph[] {
+  const out: Paragraph[] = [];
+  const title = input.title;
+  if (region.image) {
+    const parsed = dataUrlToBytes(region.image);
+    const type = parsed ? IMG_TYPES[parsed.mime] : undefined;
+    if (parsed && type) {
+      const d = imageSize(parsed.bytes);
+      const w = Math.max(10, Math.round(region.imageWidth || 120));
+      const h = Math.max(10, Math.round(w * (d ? d.height / d.width : 0.5)));
+      out.push(
+        new Paragraph({
+          alignment: region.imageAlign === "center" ? AlignmentType.CENTER : region.imageAlign === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
+          children: [new ImageRun({ type, data: parsed.bytes, transformation: { width: w, height: h }, altText: { title: "Amblem", description: "Amblem", name: "Amblem" } } as any)],
+        })
+      );
+    }
+  }
+  if (region.title) {
+    out.push(new Paragraph({ alignment: alignOf(region.titleAlign), children: tokenRuns(region.title, title, region.fontSize + 3, region.color).map((c) => c) , spacing: { after: 20 } }));
+  }
+  if (region.subtitle) {
+    for (const ln of region.subtitle.split("\n")) out.push(new Paragraph({ alignment: alignOf(region.titleAlign), children: tokenRuns(ln, title, region.fontSize, region.color), spacing: { after: 20 } }));
+  }
+  const cols = { left: region.left || "", center: region.center || "", right: region.right || "" };
+  if (injectNumber) cols[injectNumber.col] = cols[injectNumber.col] ? cols[injectNumber.col] + "\n" + injectNumber.text : injectNumber.text;
+  if (cols.left || cols.center || cols.right) {
+    const L = cols.left.split("\n");
+    const C = cols.center.split("\n");
+    const R = cols.right.split("\n");
+    const n = Math.max(L.length, C.length, R.length);
+    for (let i = 0; i < n; i++) {
+      const children: ParagraphChild[] = [...tokenRuns(L[i] || "", title, region.fontSize, region.color)];
+      if (C[i] || R[i]) {
+        children.push(new TextRun({ children: [new Tab()] }));
+        children.push(...tokenRuns(C[i] || "", title, region.fontSize, region.color));
+      }
+      if (R[i]) {
+        children.push(new TextRun({ children: [new Tab()] }));
+        children.push(...tokenRuns(R[i], title, region.fontSize, region.color));
+      }
+      out.push(
+        new Paragraph({
+          children,
+          spacing: { after: 0 },
+          tabStops: [
+            { type: TabStopType.CENTER, position: Math.round(textWidthTw / 2) },
+            { type: TabStopType.RIGHT, position: textWidthTw },
+          ],
+        })
+      );
+    }
+  }
+  return out;
+}
+
+// ---------- ana giriş ----------
+
+export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): Promise<Document> {
+  const page = input.page || defaultPageSettings();
+  const dims = pageDims(page);
+  const textWidthTw = cmToTwip(dims.w - page.margins.left - page.margins.right);
+
+  const ctx: Ctx = { input, numbering: [], textWidthTw, raster: new Map(), commentIds: new Map(), pendingPageBreak: false, seq: 0 };
+
+  // şekilleri önceden rasterize et
+  if (opts.rasterizeShape) {
+    const shapes: JNode[] = [];
+    const walk = (n: JNode) => {
+      if (n.type === "shape") shapes.push(n);
+      (n.content || []).forEach(walk);
+    };
+    walk(input.doc as JNode);
+    for (const s of shapes) {
+      const a = s.attrs as ShapeAttrs;
+      const text = (s.content || []).map((c) => c.text || "").join("");
+      try {
+        const r = await opts.rasterizeShape(a, text);
+        if (r) ctx.raster.set(s, r);
+      } catch {
+        /* şekil metin olarak yazılır */
+      }
+    }
+  }
+
+  const doc = (typeof input.doc === "string" ? { type: "doc", content: [] } : input.doc) as JNode;
+  let children = await blocks(doc.content, ctx);
+  if (ctx.pendingPageBreak) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
+  if (!children.length) children = [new Paragraph({ children: [] })];
+
+  // üst / alt bilgi
+  const n = page.numbering;
+  const firstTitle = page.differentFirstPage;
+  const makeHeader = (region: Region, withNum: boolean) => {
+    const inj = withNum && n.show && n.position.startsWith("header") ? { col: n.position.split("-")[1] as "left" | "center" | "right", text: numberingTemplate(n.format) } : null;
+    const ps = regionParagraphs(region, inj, input, textWidthTw);
+    return ps.length ? new Header({ children: ps }) : undefined;
+  };
+  const makeFooter = (region: Region, withNum: boolean) => {
+    const inj = withNum && n.show && n.position.startsWith("footer") ? { col: n.position.split("-")[1] as "left" | "center" | "right", text: numberingTemplate(n.format) } : null;
+    const ps = regionParagraphs(region, inj, input, textWidthTw);
+    return ps.length ? new Footer({ children: ps }) : undefined;
+  };
+  const titlePage = firstTitle || n.excludeFirst;
+  const headers: any = {};
+  const footers: any = {};
+  const hDef = makeHeader(page.header, true);
+  if (hDef) headers.default = hDef;
+  const fDef = makeFooter(page.footer, true);
+  if (fDef) footers.default = fDef;
+  if (titlePage) {
+    const firstRegion = firstTitle ? page.firstHeader : page.header;
+    const hFirst = makeHeader(firstRegion, !n.excludeFirst);
+    if (hFirst) headers.first = hFirst;
+    const fFirst = makeFooter(page.footer, !n.excludeFirst);
+    if (fFirst) footers.first = fFirst;
+  }
+
+  const base = input.baseSize || 12;
+  const font = firstFont(input.baseFont) || "Times New Roman";
+  const headSize = (mult: number) => Math.round(base * mult * 2);
+
+  const comments = input.comments.length
+    ? {
+        children: input.comments.map((c) => ({
+          id: numId(ctx, c.id),
+          author: c.author || "Yazar",
+          date: new Date(c.date || Date.now()),
+          children: [
+            new Paragraph({ children: [new TextRun({ text: c.text })] }),
+            ...c.replies.map((r) => new Paragraph({ children: [new TextRun({ text: `↳ ${r.author}: ${r.text}`, italics: true })] })),
+          ],
+        })),
+      }
+    : undefined;
+
+  return new Document({
+    creator: input.author || "AkıllıWord",
+    title: input.title.replace(/\.[^.]+$/, ""),
+    description: "AkıllıWord ile hazırlandı",
+    comments: comments as any,
+    numbering: ctx.numbering.length ? { config: ctx.numbering } : undefined,
+    styles: {
+      default: {
+        document: { run: { font, size: Math.round(base * 2) }, paragraph: { spacing: { line: 276, after: 120 } } },
+        heading1: { run: { font, size: headSize(1.5), bold: true, color: "000000" }, paragraph: { spacing: { before: 240, after: 120 } } },
+        heading2: { run: { font, size: headSize(1.25), bold: true, color: "000000" }, paragraph: { spacing: { before: 200, after: 100 } } },
+        heading3: { run: { font, size: headSize(1.1), bold: true, color: "000000" }, paragraph: { spacing: { before: 160, after: 80 } } },
+        heading4: { run: { font, size: headSize(1), bold: true, color: "000000" } },
+        heading5: { run: { font, size: headSize(1), bold: true, italics: true, color: "000000" } },
+        heading6: { run: { font, size: headSize(1), italics: true, color: "000000" } },
+      },
+    },
+    sections: [
+      {
+        properties: {
+          titlePage,
+          page: {
+            size: { width: cmToTwip(page.orientation === "landscape" ? dims.h : dims.w), height: cmToTwip(page.orientation === "landscape" ? dims.w : dims.h), orientation: page.orientation === "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+            margin: {
+              top: cmToTwip(page.margins.top),
+              bottom: cmToTwip(page.margins.bottom),
+              left: cmToTwip(page.margins.left),
+              right: cmToTwip(page.margins.right),
+              header: cmToTwip(page.headerDistance),
+              footer: cmToTwip(page.footerDistance),
+            },
+          },
+        },
+        headers: Object.keys(headers).length ? headers : undefined,
+        footers: Object.keys(footers).length ? footers : undefined,
+        children: children as any,
+      },
+    ],
+  });
+}
+
+export { PX_PER_CM };

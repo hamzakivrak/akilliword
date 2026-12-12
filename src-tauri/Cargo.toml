@@ -1,6 +1,6 @@
 [package]
 name = "akilli-word"
-version = "0.1.0"
+version = "2.0.0"
 description = "Akıllı, çapraz platform kelime işlemci"
 authors = ["AkilliWord"]
 edition = "2021"
@@ -19,5 +19,3 @@ tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"

@@ -1,535 +1,551 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, AlignJustify,
-  List, ListOrdered, Table as TableIcon, Printer, Download, Upload, Plus, X,
-  Columns, Rows, Sparkles, Mic, MicOff, BookOpen, Settings, Key, MessageSquare,
-  Shapes, Sun, Moon, Eye, Contrast, Calculator
-} from "lucide-react";
-import {
-  ApiKeyEntry, DocumentTab, DynamicAppConfig, PasteMode, SmartVariable, SplitMode, ThemeMode
-} from "./types";
-import { loadAppConfig, saveAppConfig } from "./config/appConfig";
-import { EditorPane } from "./components/EditorPane";
-import { UserManualModal } from "./components/UserManualModal";
-import { exportAsTextOrHtml, exportToDocx, importFileToHtml } from "./utils/fileIo";
-import { loadApiKeys, parseApiKeysTxt, runAiTextAction, saveApiKeys } from "./utils/aiService";
-import { evaluateTableFormulas, extractTableColumns } from "./utils/tableFormulas";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ApiKeyEntry, DocTab, PageSettings, SmartVariable, SplitMode, TextStylePreset } from "./types";
+import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, saveLocalConfig } from "./lib/config";
+import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/storage";
+import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
+import { startDictation } from "./lib/dictation";
+import { cmToPx, pageDims } from "./lib/units";
+import { isDirty, newTab } from "./state";
+import type { Ctx } from "./components/ctx";
+import EditorPane from "./components/EditorPane";
+import Ribbon, { renderItem } from "./components/Ribbon";
+import Dialogs from "./components/Dialogs";
+import FileMenu from "./components/FileMenu";
+import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components/Panels";
+import { MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
+import { acceptAll, rejectAll } from "./editor/review";
+import { applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
+import { currentTable, setAllCells } from "./editor/tables";
+import { insertImageFile } from "./editor/paste";
 
-const TABS_STORAGE = "akilliword_tabs_v1";
-const VARS_STORAGE = "akilliword_vars_v1";
+const VERSION = "2.0.0";
 
-function createBlankTab(index: number): DocumentTab {
-  return {
-    id: `tab_${Date.now()}_${index}`,
-    title: `Belge ${index}.docx`,
-    content: "<h1>Yeni Belge</h1><p>Yazmaya başlayın veya sağ tıklayarak tanımlı biçimleri kullanın.</p>",
-    updatedAt: Date.now(),
-    trackChanges: false,
-    comments: [],
-    pageSettings: {
-      headerText: "",
-      footerText: "",
-      showPageNumbers: true,
-      excludeFirstPage: false,
-      startPageNumber: 1,
-      letterheadTitle: "",
-      letterheadSubtitle: "",
-    },
-  };
+// ---- kısayol eşleme ----
+function matchShortcut(spec: string, e: KeyboardEvent): boolean {
+  if (!spec || e.getModifierState?.("AltGraph")) return false;
+  const parts = spec.split("-");
+  const key = parts.pop()!.toLowerCase();
+  const mods = new Set(parts.map((p) => p.toLowerCase()));
+  const mod = mods.has("mod") || mods.has("ctrl") || mods.has("cmd");
+  if (mod !== (e.ctrlKey || e.metaKey)) return false;
+  if (mods.has("shift") !== e.shiftKey) return false;
+  if (mods.has("alt") !== e.altKey) return false;
+  if (/^\d$/.test(key)) return e.code === "Digit" + key || e.key === key;
+  if (/^[a-z]$/.test(key)) return e.code === "Key" + key.toUpperCase() || e.key.toLowerCase() === key;
+  return e.key.toLowerCase() === key;
 }
 
-export function App() {
-  const [tabs, setTabs] = useState<DocumentTab[]>(() => {
-    try {
-      const saved = localStorage.getItem(TABS_STORAGE);
-      return saved ? JSON.parse(saved) : [createBlankTab(1)];
-    } catch {
-      return [createBlankTab(1)];
-    }
-  });
-  const [activeTabId, setActiveTabId] = useState<string>(tabs[0]?.id || "");
-  const [secondaryTabId, setSecondaryTabId] = useState<string>("");
-  const [splitMode, setSplitMode] = useState<SplitMode>("none");
-  const [ribbonTab, setRibbonTab] = useState<"home" | "insert" | "layout" | "review" | "ai" | "settings">("home");
-  const [theme, setTheme] = useState<ThemeMode>("light");
-  const [pasteMode, setPasteMode] = useState<PasteMode>("adapt");
-  const [config, setConfig] = useState<DynamicAppConfig>(() => loadAppConfig());
-  const [variables, setVariables] = useState<SmartVariable[]>(() => {
-    try {
-      const v = localStorage.getItem(VARS_STORAGE);
-      return v ? JSON.parse(v) : [{ key: "/adres", value: "Örnek Mah. Cumhuriyet Cad. No:1, İstanbul" }];
-    } catch {
-      return [];
-    }
-  });
-  const [apiKeys, setApiKeys] = useState<ApiKeyEntry[]>(() => loadApiKeys());
-  const [manualOpen, setManualOpen] = useState(false);
-  const [dictating, setDictating] = useState(false);
-  const [statusMsg, setStatusMsg] = useState("Hazır");
-  const [showComments, setShowComments] = useState(false);
-  const activeEditorRef = useRef<any>(null);
-  const recognitionRef = useRef<any>(null);
+const SHORTCUT_ACTIONS: Record<string, string> = {
+  bold: "bold", italic: "italic", underline: "underline", strike: "strike", save: "save", saveAs: "saveAs:docx", open: "open", newDoc: "newDoc", print: "print", find: "find", pageBreak: "pageBreak",
+  alignLeft: "alignLeft", alignCenter: "alignCenter", alignRight: "alignRight", alignJustify: "alignJustify", bulletList: "bulletList", orderedList: "orderedList", aiPanel: "aiPanel", dictation: "dictation", comment: "comment",
+};
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
-  const secondaryTab = tabs.find((t) => t.id === secondaryTabId);
+function escCss(s: string) {
+  return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\A ") + '"';
+}
 
-  useEffect(() => {
-    localStorage.setItem(TABS_STORAGE, JSON.stringify(tabs));
-  }, [tabs]);
-
-  useEffect(() => {
-    localStorage.setItem(VARS_STORAGE, JSON.stringify(variables));
-  }, [variables]);
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
-
-  const updateTab = (id: string, patch: Partial<DocumentTab>) => {
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch, updatedAt: Date.now() } : t)));
-  };
-
-  const handleOpenFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const { title, html } = await importFileToHtml(file);
-      const newTab = createBlankTab(tabs.length + 1);
-      newTab.title = title;
-      newTab.content = html;
-      setTabs((prev) => [...prev, newTab]);
-      setActiveTabId(newTab.id);
-      setStatusMsg(`${title} açıldı.`);
-    } catch {
-      setStatusMsg("Dosya okunamadı.");
-    }
-    e.target.value = "";
-  };
-
-  const handleAssignVariable = (selectedText: string) => {
-    const key = prompt("Bu metin için kısa anahtar kelime girin (ör. /adres, @tel):");
-    if (!key) return;
-    setVariables((prev) => [...prev.filter((v) => v.key !== key), { key, value: selectedText }]);
-    setStatusMsg(`'${key}' değişkeni tüm belgeler için kaydedildi.`);
-  };
-
-  const handleInsertVariable = (val: string) => {
-    activeEditorRef.current?.chain().focus().insertContent(val).run();
-  };
-
-  const handleInsertShape = (shape: "rect" | "circle" | "arrow") => {
-    const svgMap = {
-      rect: '<p><span style="display:inline-block;padding:10px 18px;border:2px solid #2563eb;background:#eff6ff;border-radius:6px;">Metin Kutusu</span></p>',
-      circle: '<p><span style="display:inline-flex;align-items:center;justify-content:center;width:80px;height:80px;border:2px solid #16a34a;background:#f0fdf4;border-radius:50%;">Daire</span></p>',
-      arrow: '<p><strong>———▶</strong></p>',
+function printDoc(tab: DocTab) {
+  const p = tab.page;
+  const d = pageDims(p);
+  const m = p.margins;
+  const reg = (r: any, num: string | null, numCol: string) => {
+    const col = (c: "left" | "center" | "right") => {
+      const t = (r[c] || "").replace(/\{sayfa\}/gi, "\u0001").replace(/\{toplam\}/gi, "\u0002").replace(/\{tarih\}/gi, new Date().toLocaleDateString("tr-TR")).replace(/\{baslik\}/gi, stripExt(tab.title));
+      return t;
     };
-    activeEditorRef.current?.chain().focus().insertContent(svgMap[shape]).run();
+    return col;
+  };
+  const toContent = (text: string, extra: string | null) => {
+    const segs: string[] = [];
+    const parts = text.split(/(\u0001|\u0002)/);
+    for (const s of parts) segs.push(s === "\u0001" ? "counter(page)" : s === "\u0002" ? "counter(pages)" : s ? escCss(s) : "");
+    let out = segs.filter(Boolean).join(" ");
+    if (extra) out = (out ? out + " " + escCss(" ") + " " : "") + extra;
+    return out || '""';
+  };
+  const n = p.numbering;
+  const numExpr = (() => {
+    if (!n.show) return null;
+    switch (n.format) {
+      case "Sayfa 1": return `${escCss("Sayfa ")} counter(page)`;
+      case "1 / N": return `counter(page) ${escCss(" / ")} counter(pages)`;
+      case "- 1 -": return `${escCss("- ")} counter(page) ${escCss(" -")}`;
+      case "Sayfa 1 / N": return `${escCss("Sayfa ")} counter(page) ${escCss(" / ")} counter(pages)`;
+      default: return "counter(page)";
+    }
+  })();
+  const box = (pos: string, content: string) => (content && content !== '""' ? `@${pos} { content: ${content}; font-size: ${p.footer.fontSize}pt; font-family: "${tab.baseFont}", serif; white-space: pre-wrap; }` : "");
+  const h = reg(p.header, null, ""), f = reg(p.footer, null, "");
+  const place = (hf: "header" | "footer", c: "left" | "center" | "right") => {
+    const r = hf === "header" ? p.header : p.footer;
+    const t = (hf === "header" ? h : f)(c);
+    const isNum = numExpr && n.position === `${hf}-${c}`;
+    return toContent(t, isNum ? numExpr : null);
+  };
+  const css = [
+    `@page { size: ${d.w}cm ${d.h}cm; margin: ${m.top}cm ${m.right}cm ${m.bottom}cm ${m.left}cm;`,
+    ...(["left", "center", "right"] as const).flatMap((c) => [box(`top-${c}`, place("header", c)), box(`bottom-${c}`, place("footer", c))]),
+    `}`,
+    p.differentFirstPage ? `@page :first { ${(["left", "center", "right"] as const).map((c) => box(`top-${c}`, toContent(((p.firstHeader as any)[c] || "") + (c === "center" ? [p.firstHeader.title, p.firstHeader.subtitle].filter(Boolean).join("\n") : ""), null))).join(" ")} ${n.excludeFirst ? "@bottom-center { content: none } @bottom-left { content: none } @bottom-right { content: none }" : ""} }` : "",
+  ].join("\n");
+  const st = document.createElement("style");
+  st.id = "aw-print-style";
+  st.textContent = css;
+  document.head.appendChild(st);
+  const done = () => { st.remove(); window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => window.print(), 60);
+}
+
+export default function App() {
+  const [cfg, setCfgState] = useState<FullConfig>(() => loadConfig());
+  const [tabs, setTabs] = useState<DocTab[]>(() => [newTab(loadConfig())]);
+  const [activeId, setActiveId] = useState(() => "");
+  const [split, setSplitState] = useState<SplitMode>("none");
+  const [splitId, setSplitId] = useState("");
+  const [focusPane, setFocusPane] = useState(0);
+  const [editors, setEditors] = useState<Record<number, any>>({});
+  const [, setTick] = useState(0);
+  const [dlg, setDlg] = useState<{ name: string; props?: any } | null>(null);
+  const [side, setSide] = useState<string | null>(null);
+  const [fileOpen, setFileOpen] = useState(false);
+  const [vars, setVarsState] = useState<SmartVariable[]>(() => ls.get("aw.vars", []));
+  const [userStyles, setUserStylesState] = useState<TextStylePreset[]>(() => ls.get("aw.styles", []));
+  const [keys, setKeysState] = useState<ApiKeyEntry[]>([]);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [tblMenu, setTblMenu] = useState<{ x: number; y: number } | null>(null);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 760);
+  const [dictStatus, setDictStatus] = useState("");
+  const [confirm, setConfirm] = useState<{ kind: "tab" | "app"; tabId?: string } | null>(null);
+  const [recovery, setRecovery] = useState<any | null>(null);
+  const toastApi = useToast();
+  const toast = toastApi.show;
+  const handles = useRef<Record<string, { handle?: any; path?: string }>>({});
+  const paneTab = useRef<Record<number, string>>({});
+  const stopDict = useRef<null | (() => void)>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const keysLoaded = useRef(false);
+
+  // ilk sekme kimliği
+  useEffect(() => { setActiveId((a) => a || tabs[0].id); /* eslint-disable-next-line */ }, []);
+
+  const tabById = (id: string) => tabs.find((t) => t.id === id) || null;
+  const paneIds = [activeId, split !== "none" ? splitId : ""];
+  const curId = focusPane === 1 && split !== "none" && splitId ? splitId : activeId;
+  const tab = tabById(curId);
+  const ed = editors[focusPane === 1 && split !== "none" ? 1 : 0] || null;
+
+  // ---- ayarlar ----
+  const setCfg = useCallback((p: Partial<FullConfig>) => {
+    setCfgState((c) => {
+      const n = mergeConfig(c, p as any);
+      for (const k of Object.keys(p) as (keyof FullConfig)[]) (n as any)[k] = (p as any)[k];
+      saveLocalConfig(n);
+      if (p.theme) applyTheme(n.theme);
+      return n;
+    });
+  }, []);
+  useEffect(() => { applyTheme(cfg.theme); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { if (cfg.remoteConfigUrl) fetchRemoteConfig(cfg.remoteConfigUrl).then((r) => r.ok && r.changed && toast("Yapılandırma güncellendi — yeniden başlatınca uygulanır.")); /* eslint-disable-next-line */ }, []);
+
+  const setVars = (v: SmartVariable[]) => { setVarsState(v); ls.set("aw.vars", v); };
+  const setUserStyles = (s: TextStylePreset[]) => { setUserStylesState(s); ls.set("aw.styles", s); };
+  useEffect(() => { secureGet("aw.keys").then((s) => { try { if (s) setKeysState(JSON.parse(s)); } catch { /* bozuk */ } keysLoaded.current = true; }); }, []);
+  const setKeys = (k: ApiKeyEntry[]) => { setKeysState(k); if (keysLoaded.current) secureSet("aw.keys", JSON.stringify(k)).then((ok) => !ok && toast("Anahtarlar şifrelenemedi; bu oturumda saklanmadı.")); };
+
+  // ---- sekme işlemleri ----
+  const updateTabById = useCallback((id: string, patch: Partial<DocTab>, dirty = false) => {
+    setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch, ...(dirty ? { rev: Math.max(t.rev, t.savedRev) + 1 } : {}), updatedAt: Date.now() } : t)));
+  }, []);
+  const updateTab = (patch: Partial<DocTab>) => tab && updateTabById(tab.id, patch, !("title" in patch) || Object.keys(patch).length > 1);
+  const updatePage = (patch: Partial<PageSettings>) => tab && updateTabById(tab.id, { page: { ...tab.page, ...patch } }, true);
+  const onDirty = useCallback((id: string) => setTabs((ts) => ts.map((t) => (t.id === id && t.rev === t.savedRev ? { ...t, rev: t.rev + 1 } : t))), []);
+  const onDoc = useCallback((id: string, json: any) => setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, doc: json } : t))), []);
+
+  const addTab = (t: DocTab, replacePristine = true) => {
+    setTabs((ts) => {
+      const only = ts.length === 1 && replacePristine && !isDirty(ts[0]) && ts[0].rev === 0 && !handles.current[ts[0].id] && JSON.stringify(ts[0].doc).length < 80;
+      return only ? [t] : [...ts, t];
+    });
+    setActiveId(t.id);
+    setFocusPane(0);
   };
 
+  const closeTabNow = (id: string) => {
+    setTabs((ts) => {
+      const rest = ts.filter((t) => t.id !== id);
+      return rest.length ? rest : [newTab(cfg)];
+    });
+    delete handles.current[id];
+  };
+  useEffect(() => {
+    if (!tabs.length) return;
+    if (!tabs.some((t) => t.id === activeId)) setActiveId(tabs[0].id);
+    if (split !== "none" && !tabs.some((t) => t.id === splitId)) {
+      const other = tabs.find((t) => t.id !== (tabs.some((x) => x.id === activeId) ? activeId : tabs[0].id));
+      if (other) setSplitId(other.id); else setSplitState("none");
+    }
+  }, [tabs, activeId, splitId, split]);
+
+  const requestClose = (id: string) => {
+    const t = tabById(id);
+    if (t && isDirty(t)) { setActiveId(id); setConfirm({ kind: "tab", tabId: id }); } else closeTabNow(id);
+  };
+
+  const setSplit = (m: SplitMode) => {
+    setSplitState(m);
+    if (m !== "none") {
+      let other = tabs.find((t) => t.id !== activeId);
+      if (!other) { other = newTab(cfg); const o = other; setTabs((ts) => [...ts, o]); }
+      setSplitId(other.id);
+    } else setFocusPane(0);
+  };
+
+  // ---- dosya açma ----
+  const openFiles = async (files: { name: string; data: ArrayBuffer; handle?: any; path?: string }[]) => {
+    for (const f of files) {
+      try {
+        toast(f.name + " açılıyor…", 8000);
+        const d = await openedToDoc(f as any);
+        const t = newTab(cfg, {
+          title: d.title, doc: d.doc, format: d.format === "doc" || d.format === "pdf" ? "docx" : (d.format as any), comments: d.comments, imported: d.imported,
+          ...(d.page ? { page: d.page } : {}), ...(d.baseFont ? { baseFont: d.baseFont } : {}), ...(d.baseSize ? { baseSize: d.baseSize } : {}),
+        });
+        if (f.handle || f.path) handles.current[t.id] = { handle: f.handle, path: f.path };
+        addTab(t);
+        toast(d.warnings.length ? d.warnings.join(" · ") : f.name + " açıldı", d.warnings.length ? 7000 : 2500);
+      } catch (e: any) {
+        toast("Açılamadı: " + (e?.message || e), 7000);
+      }
+    }
+  };
+  const doOpen = async () => { try { await openFiles(await pickFiles()); } catch (e: any) { toast("Açılamadı: " + (e?.message || e)); } };
+
+  // ---- kaydetme ----
+  const getDoc = (t: DocTab) => {
+    for (const p of [0, 1]) if (paneTab.current[p] === t.id && editors[p]) return editors[p].getJSON();
+    return t.doc;
+  };
+  const getEditorFor = (t: DocTab) => [0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) || null;
+
+  const saveTab = async (t: DocTab, asFmt?: string): Promise<boolean> => {
+    try {
+      const doc: any = getDoc(t);
+      const fmt = (asFmt || t.format) as string;
+      const saveAs = !!asFmt;
+      let bytes: Uint8Array;
+      let mime = SAVE_TYPES.find((s) => s.ext === fmt)?.mime || "application/octet-stream";
+      const e = getEditorFor(t);
+      if (fmt === "docx") {
+        bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author });
+      } else if (fmt === "html") {
+        bytes = textBytes(htmlDocument(stripExt(t.title), e ? e.getHTML() : "", t.page, t.baseFont, t.baseSize));
+      } else if (fmt === "md") bytes = textBytes(jsonToMarkdown(doc));
+      else bytes = textBytes(e ? e.getText({ blockSeparator: "\n\n" }) : "");
+      const h = handles.current[t.id] || {};
+      const same = fmt === t.format;
+      if (!saveAs && t.imported && !t.confirmedOverwrite && h.handle && !window.confirm("Bu dosya başka bir programda oluşturulmuş. Üzerine yazılırsa bazı biçimlendirmeler sadeleşebilir. Devam edilsin mi?")) return false;
+      const base = stripExt(t.title) + "." + fmt;
+      const r = await saveBytes({ suggestedName: base, bytes, mime, handle: same && !saveAs ? h.handle : undefined, path: same && !saveAs ? h.path : undefined, saveAs });
+      if (!r) return false;
+      handles.current[t.id] = { handle: r.handle, path: r.path };
+      updateTabById(t.id, { title: r.name, format: fmt as any, savedRev: t.rev, imported: false, confirmedOverwrite: true });
+      toast("Kaydedildi: " + r.name);
+      return true;
+    } catch (er: any) {
+      toast("Kaydedilemedi: " + (er?.message || er), 7000);
+      return false;
+    }
+  };
+
+  // ---- tablo işlemleri ----
+  const tableOpsFor = (e: any) => {
+    const w = tab ? cmToPx(pageDims(tab.page).w - tab.page.margins.left - tab.page.margins.right) : 600;
+    return tableOps(e, { formula: () => setDlg({ name: "formula" }), keyword: () => setDlg({ name: "keyword" }), rules: () => setDlg({ name: "rules" }), border: () => setDlg({ name: "border" }), color: () => setDlg({ name: "cellColor" }), textWidthPx: w });
+  };
+
+  // ---- dikte ----
   const toggleDictation = () => {
-    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setStatusMsg("Bu cihazda tarayıcı ses tanıma desteklenmiyor.");
-      return;
-    }
-    if (dictating && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setDictating(false);
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.lang = "tr-TR";
-    rec.continuous = true;
-    rec.interimResults = false;
-    rec.onresult = (ev: any) => {
-      let transcript = ev.results[ev.results.length - 1][0].transcript;
-      transcript = transcript
-        .replace(/\bvirgül\b/gi, ",")
-        .replace(/\bnokta\b/gi, ".")
-        .replace(/\byeni satır\b/gi, "\n");
-      activeEditorRef.current?.chain().focus().insertContent(transcript + " ").run();
-    };
-    rec.onend = () => setDictating(false);
-    recognitionRef.current = rec;
-    rec.start();
-    setDictating(true);
-    setStatusMsg("Dinleniyor (Türkçe)...");
-  };
-
-  const handleAiAction = async (instruction: string) => {
-    const ed = activeEditorRef.current;
+    if (stopDict.current) { stopDict.current(); stopDict.current = null; setDictStatus(""); return; }
     if (!ed) return;
-    const { from, to } = ed.state.selection;
-    const selected = ed.state.doc.textBetween(from, to, " ").trim();
-    const targetText = selected || ed.getText().slice(-600);
-    setStatusMsg("Yapay zeka yanıtlıyor...");
-    try {
-      const reply = await runAiTextAction(
-        `${instruction}\n\nMetin:\n${targetText}`,
-        apiKeys,
-        (updated) => {
-          setApiKeys(updated);
-          saveApiKeys(updated);
+    const target = ed;
+    stopDict.current = startDictation(
+      { lang: cfg.dictationLang, engine: ((cfg as any).dictationEngine || "web") as any, keys, models: cfg.aiModels, prevEndsSentence: () => charBeforeEndsSentence(target) },
+      {
+        onText: (t) => insertDictated(target, t),
+        onInterim: (t) => setDictStatus("Dinleniyor… " + t),
+        onState: (s) => setDictStatus(s === "idle" ? "" : s === "processing" ? "Metne çevriliyor…" : "Dinleniyor… konuşun"),
+        onError: (m) => { toast(m, 6000); stopDict.current?.(); stopDict.current = null; setDictStatus(""); },
+      }
+    );
+  };
+
+  // ---- eylemler ----
+  const act = (id: string) => {
+    const e = ed;
+    const t = tab;
+    if (id.startsWith("saveAs:")) return t && saveTab(t, id.slice(7));
+    if (id.startsWith("t:")) { if (!e) return; const op = tableOpsFor(e).find((o) => o.id === id.slice(2)); return op?.run(); }
+    switch (id) {
+      case "newDoc": return addTab(newTab(cfg), false);
+      case "open": return doOpen();
+      case "save": return t && saveTab(t);
+      case "print": return t && (e?.commands.blur(), printDoc(t));
+      case "find": return e && setDlg({ name: "find" });
+      case "pageBreak": return e?.chain().focus().insertPageBreak().run();
+      case "bold": return e && ch(e).toggleBold().run();
+      case "italic": return e && ch(e).toggleItalic().run();
+      case "underline": return e && ch(e).toggleUnderline().run();
+      case "strike": return e && ch(e).toggleStrike().run();
+      case "alignLeft": return e && ch(e).setTextAlign("left").run();
+      case "alignCenter": return e && ch(e).setTextAlign("center").run();
+      case "alignRight": return e && ch(e).setTextAlign("right").run();
+      case "alignJustify": return e && ch(e).setTextAlign("justify").run();
+      case "bulletList": return e && e.commands.setListStyle("disc", "bullet");
+      case "orderedList": return e && e.commands.setListStyle("decimal", "ordered");
+      case "aiPanel": return setSide(side === "ai" ? null : "ai");
+      case "dictation": return toggleDictation();
+      case "comment": return e && setDlg({ name: "comment" });
+      case "acceptAll": return e && acceptAll(e);
+      case "rejectAll": return e && rejectAll(e);
+      case "insertImage": return fileInput.current?.click();
+      case "recovery": return loadRecovery();
+      case "properties": return e && setDlg({ name: "properties" });
+      case "pageSetup": return setDlg({ name: "pageSetup" });
+      case "numbering": return e && setDlg({ name: "numbering" });
+      case "settings": return setDlg({ name: "settings" });
+      case "manual": return setDlg({ name: "manual" });
+      case "about": return setDlg({ name: "about" });
+    }
+  };
+
+  const ctx: Ctx = {
+    cfg, setCfg, ed, tab, updateTab, updatePage, dlg: (name, props) => setDlg({ name, props }), toast, act, side, setSide, split, setSplit,
+    dictating: !!dictStatus, userStyles, setUserStyles, tableMenu: (x, y) => setTblMenu({ x, y }),
+  };
+
+  // ---- global kısayollar ----
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      for (const [k, spec] of Object.entries(cfg.shortcuts)) {
+        const a = SHORTCUT_ACTIONS[k];
+        if (a && matchShortcut(spec as string, ev)) {
+          if (["bold", "italic", "underline", "strike", "alignLeft", "alignCenter", "alignRight", "alignJustify", "bulletList", "orderedList", "pageBreak", "comment", "find"].includes(a) && !ed) continue;
+          ev.preventDefault();
+          ev.stopPropagation();
+          act(a);
+          return;
         }
-      );
-      ed.chain().focus().insertContent(reply).run();
-      setStatusMsg("AI işlemi tamamlandı.");
-    } catch (err: any) {
-      setStatusMsg(err.message || "AI hatası.");
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
+  // ---- otomatik kayıt / kurtarma ----
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const edRef = useRef(editors);
+  edRef.current = editors;
+  const snapshot = async () => {
+    const dirty = tabsRef.current.filter(isDirty).map((t) => {
+      let doc: any = t.doc;
+      for (const p of [0, 1]) if (paneTab.current[p] === t.id && edRef.current[p]) doc = edRef.current[p].getJSON();
+      return { ...t, doc };
+    });
+    if (dirty.length) await kvSet("recovery", { at: Date.now(), tabs: dirty });
+    else await kvDel("recovery");
+  };
+  useEffect(() => { const i = setInterval(snapshot, Math.max(5, cfg.autoSaveSeconds) * 1000); return () => clearInterval(i); }, [cfg.autoSaveSeconds]);
+  useEffect(() => { (async () => { const r = await kvGet<any>("recovery"); if (r?.tabs?.length) setRecovery(r); })(); }, []);
+  const loadRecovery = async () => {
+    const r = recovery || (await kvGet<any>("recovery"));
+    if (!r?.tabs?.length) return toast("Kurtarılacak oturum yok.");
+    for (const t of r.tabs) addTab({ ...t, id: t.id + "_r", rev: 1, savedRev: 0 }, false);
+    setRecovery(null);
+    toast(`${r.tabs.length} belge kurtarıldı.`);
+  };
+
+  // ---- kapatma koruması ----
+  useEffect(() => {
+    const bu = (e: BeforeUnloadEvent) => { if (tabsRef.current.some(isDirty)) { snapshot(); e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", bu);
+    let un: any;
+    if (isTauri()) {
+      import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+        un = await getCurrentWindow().onCloseRequested((ev: any) => { if (tabsRef.current.some(isDirty)) { ev.preventDefault(); setConfirm({ kind: "app" }); } });
+      }).catch(() => {});
     }
+    return () => { window.removeEventListener("beforeunload", bu); un?.(); };
+  }, []);
+  const quitApp = async () => { try { const { getCurrentWindow } = await import("@tauri-apps/api/window"); await kvDel("recovery"); await getCurrentWindow().destroy(); } catch { window.close(); } };
+
+  // ---- sürükle bırak ----
+  useEffect(() => {
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
+    const drop = async (e: DragEvent) => {
+      const fs = Array.from(e.dataTransfer?.files || []);
+      const docs = fs.filter((f) => /\.(docx|doc|pdf|txt|html?|md)$/i.test(f.name));
+      if (!docs.length) return;
+      e.preventDefault();
+      openFiles(await readDroppedFiles(docs));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  });
+
+  useEffect(() => { document.title = (tab ? (isDirty(tab) ? "• " : "") + tab.title + " — " : "") + "AkıllıWord"; }, [tab?.title, tab && isDirty(tab)]);
+
+  // ---- bağlam menüsü içeriği ----
+  const [ctxSub, setCtxSub] = useState("");
+  const renderCtx = () => {
+    const e = ed;
+    if (!e) return null;
+    const close = () => { setCtxMenu(null); setCtxSub(""); };
+    const row = (ids: string[]) => <div className="aw-row" style={{ gap: 2, padding: "2px 4px" }}>{ids.map((i) => <React.Fragment key={i}>{renderItem(i, ctx)}</React.Fragment>)}</div>;
+    const sections: Record<string, React.ReactNode> = {
+      clipboard: (
+        <>
+          <MenuItem label="Kes" k="Ctrl+X" onClick={() => { document.execCommand("cut"); close(); }} />
+          <MenuItem label="Kopyala" k="Ctrl+C" onClick={() => { document.execCommand("copy"); close(); }} />
+          <MenuItem label="Yapıştır (düz metin)" k="Ctrl+V" onClick={async () => { close(); try { const t = await navigator.clipboard.readText(); e.chain().focus().insertContent(t.split(/\r?\n/).flatMap((l: string, i: number) => (i ? [{ type: "hardBreak" }, ...(l ? [{ type: "text", text: l }] : [])] : l ? [{ type: "text", text: l }] : []))).run(); } catch { toast("Yapıştırmak için Ctrl+V kullanın."); } }} />
+          <Sep />
+        </>
+      ),
+      format: (
+        <>
+          {row(["bold", "italic", "underline", "strike", "text-color", "highlight"])}
+          <div className="aw-row" style={{ padding: "2px 6px" }}>
+            <select className="aw-sel font" value={currentFont(e)} onChange={(ev) => { setFont(e, ev.target.value); close(); }}><option value="">Yazı tipi</option>{cfg.fonts.map((f) => <option key={f}>{f}</option>)}</select>
+            <select className="aw-sel size" value={currentSizePt(e)} onChange={(ev) => { setSize(e, ev.target.value); close(); }}><option value="">Boyut</option>{cfg.sizes.map((s) => <option key={s}>{s}</option>)}</select>
+          </div>
+          <Sep />
+        </>
+      ),
+      paragraph: (<>{row(["align-left", "align-center", "align-right", "align-justify", "bullet-menu", "number-menu"])}<Sep /></>),
+      styles: (
+        <>
+          <MenuItem label={"Stiller " + (ctxSub === "styles" ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "styles" ? "" : "styles")} />
+          {ctxSub === "styles" && [...cfg.stylePresets, ...userStyles].map((p) => <MenuItem key={p.id} label={p.name} icon="" onClick={() => { applyPreset(e, p); close(); }} />)}
+          <MenuItem label="Seçimden stil oluştur…" onClick={() => { close(); setDlg({ name: "saveStyle" }); }} />
+          <Sep />
+        </>
+      ),
+      table: currentTable(e.state) ? (
+        <>
+          <MenuItem label={"Tablo " + (ctxSub === "table" ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "table" ? "" : "table")} />
+          {ctxSub === "table" && tableOpsFor(e).map((o) => <MenuItem key={o.id} label={o.label} danger={o.danger} onClick={() => { close(); o.run(); }} />)}
+          <Sep />
+        </>
+      ) : null,
+      variable: (<><MenuItem label="Seçimi değişken olarak kaydet…" onClick={() => { close(); setDlg({ name: "variables", props: { fromSelection: true } }); }} /><MenuItem label="Değişkenler…" onClick={() => { close(); setDlg({ name: "variables" }); }} /><Sep /></>),
+      comment: <MenuItem label="Yorum ekle" onClick={() => { close(); setDlg({ name: "comment" }); }} />,
+      ai: <MenuItem label="✨ Yapay zeka ile…" onClick={() => { close(); setSide("ai"); }} />,
+    };
+    return cfg.contextMenu.map((k) => <React.Fragment key={k}>{sections[k]}</React.Fragment>);
   };
 
-  const handleApiKeyTxtUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const parsed = parseApiKeysTxt(text);
-    const merged = [...apiKeys, ...parsed];
-    setApiKeys(merged);
-    saveApiKeys(merged);
-    setStatusMsg(`${parsed.length} API anahtarı içe aktarıldı.`);
-    e.target.value = "";
-  };
-
-  const handleConfigImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const next = { ...config, ...JSON.parse(await file.text()) };
-      setConfig(next);
-      saveAppConfig(next);
-      setStatusMsg("Dinamik yapılandırma derlemesiz güncellendi.");
-    } catch {
-      setStatusMsg("Geçersiz JSON yapılandırması.");
-    }
-  };
-
-  const tableCols = extractTableColumns(activeTab.content);
+  const dlgClose = () => setDlg(null);
+  const paneEls = [0, 1].map((p) => {
+    if (p === 1 && split === "none") return null;
+    const t = tabById(paneIds[p]);
+    if (!t) return null;
+    paneTab.current[p] = t.id;
+    return (
+      <EditorPane
+        key={t.id + ":" + p}
+        paneId={p}
+        tab={t}
+        cfg={cfg}
+        focused={focusPane === p}
+        variables={vars}
+        dictating={focusPane === p ? dictStatus : ""}
+        onFocus={() => setFocusPane(p)}
+        onReady={(e) => setEditors((m) => (m[p] === e ? m : { ...m, [p]: e }))}
+        onDoc={onDoc}
+        onDirty={onDirty}
+        onTick={() => setTick((n) => n + 1)}
+        onContext={(x, y) => { setFocusPane(p); setCtxSub(""); setCtxMenu({ x, y }); }}
+        onRegion={(kind) => setDlg({ name: "region", props: { kind } })}
+        onTableMenu={(x, y) => setTblMenu({ x, y })}
+        onPage={(id, patch) => { const tt = tabById(id); if (tt) updateTabById(id, { page: { ...tt.page, ...patch } }, true); }}
+        onCommentClick={() => setSide("review")}
+        renderFloat={(e) => cfg.floatingBar.map((i) => <React.Fragment key={i}>{renderItem(i, { ...ctx, ed: e })}</React.Fragment>)}
+      />
+    );
+  });
 
   return (
-    <div className="app-shell">
-      {/* Top Document Tabs */}
-      <header className="top-tabs-bar">
-        <div className="tabs-list">
+    <div className="aw-app">
+      <div className="aw-top">
+        <button className="aw-filebtn" onClick={() => setFileOpen(true)}>Dosya</button>
+        <div className="aw-brand">AkıllıWord</div>
+        <div className="aw-tabs">
           {tabs.map((t) => (
-            <div
-              key={t.id}
-              className={`doc-tab ${t.id === activeTab.id ? "active" : ""}`}
-              onClick={() => setActiveTabId(t.id)}
-            >
-              <span>{t.title}</span>
-              {tabs.length > 1 && (
-                <button
-                  className="tab-close"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const rest = tabs.filter((x) => x.id !== t.id);
-                    setTabs(rest);
-                    if (activeTabId === t.id) setActiveTabId(rest[0].id);
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
+            <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={() => requestClose(t.id)} title={t.title}>
+              {isDirty(t) && <span className="dot" />}
+              <span className="t">{t.title}</span>
+              <span className="x" onClick={(e) => { e.stopPropagation(); requestClose(t.id); }}>✕</span>
+            </button>
           ))}
-          <button
-            className="icon-btn"
-            title="Yeni Belge"
-            onClick={() => {
-              const nt = createBlankTab(tabs.length + 1);
-              setTabs((p) => [...p, nt]);
-              setActiveTabId(nt.id);
-            }}
-          >
-            <Plus size={16} />
-          </button>
+          <button className="aw-tab" onClick={() => act("newDoc")} title="Yeni belge">＋</button>
         </div>
-
-        <div className="top-actions">
-          <select
-            className="compact-select"
-            value={pasteMode}
-            onChange={(e) => setPasteMode(e.target.value as PasteMode)}
-            title="Yapıştırma Modu"
-          >
-            <option value="adapt">Yapıştır: Biçime Uyarla</option>
-            <option value="plain">Yapıştır: Düz Metin</option>
-            <option value="source">Yapıştır: Kaynak Biçim</option>
-          </select>
-          <button className="icon-btn" onClick={() => setTheme("light")} title="Açık Tema"><Sun size={15} /></button>
-          <button className="icon-btn" onClick={() => setTheme("dark")} title="Koyu Tema"><Moon size={15} /></button>
-          <button className="icon-btn" onClick={() => setTheme("sepia")} title="Sepya Okuma"><Eye size={15} /></button>
-          <button className="icon-btn" onClick={() => setTheme("contrast")} title="Yüksek Kontrast"><Contrast size={15} /></button>
-          <button className="icon-btn" onClick={() => setManualOpen(true)} title="Kullanım Kılavuzu"><BookOpen size={16} /></button>
+        <div className="aw-topbtns">
+          <button title="Kaydet (Ctrl+S)" onClick={() => act("save")}>💾</button>
+          <button title="Yazdır (Ctrl+P)" onClick={() => act("print")}>🖨</button>
+          <button title="Ayarlar" onClick={() => act("settings")}>⚙</button>
+          <button title="Kılavuz" onClick={() => act("manual")}>?</button>
         </div>
-      </header>
-
-      {/* Ribbon Navigation */}
-      <nav className="ribbon-nav">
-        {[
-          ["home", "Giriş"],
-          ["insert", "Ekle & Tablo"],
-          ["layout", "Sayfa & Antet"],
-          ["review", "İnceleme & Böl"],
-          ["ai", "Yapay Zeka"],
-          ["settings", "Ayarlar & OTA"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            className={`ribbon-tab-btn ${ribbonTab === id ? "active" : ""}`}
-            onClick={() => setRibbonTab(id as any)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-
-      {/* Ribbon Toolbar */}
-      <div className="ribbon-toolbar">
-        {ribbonTab === "home" && (
-          <>
-            <label className="tool-btn">
-              <Upload size={15} /> Aç
-              <input type="file" accept=".docx,.html,.txt,.md" hidden onChange={handleOpenFile} />
-            </label>
-            <button className="tool-btn" onClick={() => exportToDocx(activeTab, variables)}>
-              <Download size={15} /> .DOCX Kaydet
-            </button>
-            <button className="tool-btn" onClick={() => exportAsTextOrHtml(activeTab, variables, "html")}>HTML</button>
-            <button className="tool-btn" onClick={() => exportAsTextOrHtml(activeTab, variables, "txt")}>TXT</button>
-            <button className="tool-btn" onClick={() => window.print()}><Printer size={15} /> Yazdır / PDF</button>
-            <span className="sep" />
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().toggleBold().run()}><Bold size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().toggleUnderline().run()}><Underline size={15} /></button>
-            <span className="sep" />
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().setTextAlign("left").run()}><AlignLeft size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().setTextAlign("center").run()}><AlignCenter size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().setTextAlign("right").run()}><AlignRight size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().setTextAlign("justify").run()}><AlignJustify size={15} /></button>
-            <span className="sep" />
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().toggleBulletList().run()}><List size={15} /></button>
-            <button className="icon-btn" onClick={() => activeEditorRef.current?.chain().focus().toggleOrderedList().run()}><ListOrdered size={15} /></button>
-            <button className={`tool-btn ${dictating ? "danger" : ""}`} onClick={toggleDictation}>
-              {dictating ? <MicOff size={15} /> : <Mic size={15} />} Dikte
-            </button>
-          </>
-        )}
-
-        {ribbonTab === "insert" && (
-          <>
-            <button
-              className="tool-btn"
-              onClick={() => activeEditorRef.current?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-            >
-              <TableIcon size={15} /> 3x3 Tablo Ekle
-            </button>
-            <button
-              className="tool-btn"
-              onClick={() => {
-                const el = document.querySelector(".a4-paper") as HTMLElement | null;
-                if (el) {
-                  const count = evaluateTableFormulas(el);
-                  setStatusMsg(`${count} tablo formülü hesaplandı.`);
-                }
-              }}
-            >
-              <Calculator size={15} /> Formülleri Hesapla
-            </button>
-            <button className="tool-btn" onClick={() => handleInsertShape("rect")}><Shapes size={15} /> Metin Kutusu</button>
-            <button className="tool-btn" onClick={() => handleInsertShape("circle")}>Daire</button>
-            <button className="tool-btn" onClick={() => handleInsertShape("arrow")}>Ok</button>
-            <span className="sep" />
-            <select
-              className="compact-select"
-              onChange={(e) => { if (e.target.value) handleInsertVariable(e.target.value); e.target.value = ""; }}
-            >
-              <option value="">Kişisel Değişken Ekle...</option>
-              {variables.map((v) => (
-                <option key={v.key} value={v.value}>{v.key} → {v.value.slice(0, 24)}</option>
-              ))}
-            </select>
-            {Object.keys(tableCols).length > 0 && (
-              <select
-                className="compact-select"
-                onChange={(e) => { if (e.target.value) handleInsertVariable(e.target.value); e.target.value = ""; }}
-              >
-                <option value="">Tablo Sütunu Çağır...</option>
-                {Object.entries(tableCols).map(([k, vals]) => (
-                  <option key={k} value={vals.join(", ")}>#{k} ({vals.length} öğe)</option>
-                ))}
-              </select>
-            )}
-          </>
-        )}
-
-        {ribbonTab === "layout" && (
-          <div className="inline-form">
-            <input
-              placeholder="Üst Bilgi"
-              value={activeTab.pageSettings.headerText}
-              onChange={(e) => updateTab(activeTab.id, { pageSettings: { ...activeTab.pageSettings, headerText: e.target.value } })}
-            />
-            <input
-              placeholder="Alt Bilgi"
-              value={activeTab.pageSettings.footerText}
-              onChange={(e) => updateTab(activeTab.id, { pageSettings: { ...activeTab.pageSettings, footerText: e.target.value } })}
-            />
-            <input
-              placeholder="Antet Başlığı"
-              value={activeTab.pageSettings.letterheadTitle}
-              onChange={(e) => updateTab(activeTab.id, { pageSettings: { ...activeTab.pageSettings, letterheadTitle: e.target.value } })}
-            />
-            <label className="chk-label">
-              <input
-                type="checkbox"
-                checked={activeTab.pageSettings.excludeFirstPage}
-                onChange={(e) => updateTab(activeTab.id, { pageSettings: { ...activeTab.pageSettings, excludeFirstPage: e.target.checked } })}
-              />
-              İlk Sayfa Hariç
-            </label>
-            <label className="chk-label">
-              Başlangıç No:
-              <input
-                type="number"
-                style={{ width: 52 }}
-                value={activeTab.pageSettings.startPageNumber}
-                onChange={(e) => updateTab(activeTab.id, { pageSettings: { ...activeTab.pageSettings, startPageNumber: Number(e.target.value) || 1 } })}
-              />
-            </label>
+      </div>
+      <Ribbon x={ctx} collapsed={collapsed} setCollapsed={setCollapsed} />
+      <div className="aw-work">
+        <div className={"aw-panes " + (split === "none" ? "" : "split " + split)}>{paneEls}</div>
+        {side && (
+          <div className="aw-side">
+            <div className="hd"><span>{side === "ai" ? "✨ Yapay zeka" : "İnceleme"}</span><button className="aw-btn" onClick={() => setSide(null)}>✕</button></div>
+            <div className="bd">
+              {side === "ai" && <AiPanel x={ctx} keys={keys} setKeys={setKeys} />}
+              {side === "review" && tab && <ReviewPanel x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} />}
+            </div>
           </div>
-        )}
-
-        {ribbonTab === "review" && (
-          <>
-            <button
-              className="tool-btn"
-              onClick={() => {
-                setSplitMode((m) => (m === "vertical" ? "none" : "vertical"));
-                if (!secondaryTabId && tabs.length > 1) setSecondaryTabId(tabs.find((t) => t.id !== activeTab.id)?.id || "");
-              }}
-            >
-              <Columns size={15} /> Yan Yana Böl
-            </button>
-            <button
-              className="tool-btn"
-              onClick={() => {
-                setSplitMode((m) => (m === "horizontal" ? "none" : "horizontal"));
-                if (!secondaryTabId && tabs.length > 1) setSecondaryTabId(tabs.find((t) => t.id !== activeTab.id)?.id || "");
-              }}
-            >
-              <Rows size={15} /> Alt Alta Böl
-            </button>
-            <button className="tool-btn" onClick={() => setShowComments((s) => !s)}>
-              <MessageSquare size={15} /> Yorumlar ({activeTab.comments.length})
-            </button>
-          </>
-        )}
-
-        {ribbonTab === "ai" && (
-          <>
-            <label className="tool-btn">
-              <Key size={15} /> .TXT Anahtar Yükle ({apiKeys.filter((k) => k.active).length} Aktif)
-              <input type="file" accept=".txt" hidden onChange={handleApiKeyTxtUpload} />
-            </label>
-            <button className="tool-btn" onClick={() => handleAiAction("Bu metni profesyonel Türkçe ile yeniden yaz:")}><Sparkles size={15} /> Yeniden Yaz</button>
-            <button className="tool-btn" onClick={() => handleAiAction("Bu metnin imla ve noktalama hatalarını düzelt:")}>İmla Düzelt</button>
-            <button className="tool-btn" onClick={() => handleAiAction("Bu metni kısa ve net özetle:")}>Özetle</button>
-            <button className="tool-btn" onClick={() => handleAiAction("Bu metnin devamını mantıklı şekilde getir:")}>Devamını Getir</button>
-          </>
-        )}
-
-        {ribbonTab === "settings" && (
-          <>
-            <button
-              className="tool-btn"
-              onClick={() => {
-                const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "akilliword-config.json";
-                a.click();
-              }}
-            >
-              <Settings size={15} /> Ayar JSON İndir
-            </button>
-            <label className="tool-btn">
-              <Upload size={15} /> Ayar JSON Yükle (Derlemesiz Güncelle)
-              <input type="file" accept=".json" hidden onChange={handleConfigImport} />
-            </label>
-          </>
         )}
       </div>
 
-      {/* Main Workspace */}
-      <main className={`workspace split-${splitMode}`}>
-        <EditorPane
-          tab={activeTab}
-          pasteMode={pasteMode}
-          stylePresets={config.stylePresets}
-          onChange={(html) => updateTab(activeTab.id, { content: html })}
-          onEditorReady={(ed) => { activeEditorRef.current = ed; }}
-          onAssignVariable={handleAssignVariable}
-          onAddComment={(quote) => {
-            const text = prompt(`"${quote.slice(0, 30)}..." için yorum:`);
-            if (!text) return;
-            updateTab(activeTab.id, {
-              comments: [
-                ...activeTab.comments,
-                { id: String(Date.now()), quote, text, createdAt: new Date().toLocaleTimeString("tr-TR"), resolved: false },
-              ],
-            });
-            setShowComments(true);
-          }}
-        />
+      <input ref={fileInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f && ed) insertImageFile(ed, f); e.target.value = ""; }} />
 
-        {splitMode !== "none" && (
-          <div className="split-secondary">
-            <div className="split-bar">
-              <span>İkinci Görünüm:</span>
-              <select value={secondaryTabId || activeTab.id} onChange={(e) => setSecondaryTabId(e.target.value)}>
-                {tabs.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-              </select>
-            </div>
-            <EditorPane
-              tab={secondaryTab || activeTab}
-              pasteMode={pasteMode}
-              stylePresets={config.stylePresets}
-              onChange={(html) => updateTab((secondaryTab || activeTab).id, { content: html })}
-              onAssignVariable={handleAssignVariable}
-              onAddComment={() => {}}
-            />
-          </div>
-        )}
+      {fileOpen && <FileMenu x={ctx} close={() => setFileOpen(false)} />}
+      {ctxMenu && ed && <Popup x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>{renderCtx()}</Popup>}
+      {tblMenu && ed && <Popup x={tblMenu.x} y={tblMenu.y} onClose={() => setTblMenu(null)}>{tableOpsFor(ed).map((o) => <React.Fragment key={o.id}>{o.sep && <Sep />}<MenuItem label={o.label} danger={o.danger} onClick={() => { setTblMenu(null); o.run(); }} /></React.Fragment>)}</Popup>}
 
-        {showComments && (
-          <aside className="comments-drawer">
-            <div className="drawer-head">
-              <strong>İnceleme Yorumları</strong>
-              <button className="icon-btn" onClick={() => setShowComments(false)}><X size={15} /></button>
-            </div>
-            {activeTab.comments.length === 0 && <p className="muted">Henüz yorum yok. Metin seçip sağ tıklayarak ekleyebilirsiniz.</p>}
-            {activeTab.comments.map((c) => (
-              <div key={c.id} className="comment-card">
-                <div className="comment-quote">“{c.quote}”</div>
-                <div>{c.text}</div>
-                <small>{c.createdAt}</small>
-              </div>
-            ))}
-          </aside>
-        )}
-      </main>
+      {dlg && dlg.name === "settings" && <Settings x={ctx} keys={keys} setKeys={setKeys} close={dlgClose} />}
+      {dlg && dlg.name === "manual" && <Manual close={dlgClose} />}
+      {dlg && dlg.name === "comment" && ed && tab && <CommentDlg x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} close={dlgClose} />}
+      {dlg && dlg.name === "about" && <Modal title="AkıllıWord hakkında" size="narrow" onClose={dlgClose}><div className="aw-note">Sürüm {VERSION}. Gerçek .docx okuyup yazan, sayfa düzenli, yapılandırma dosyasıyla özelleştirilebilir kelime işlemci.</div></Modal>}
+      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={vars} setVars={setVars} />}
 
-      <footer className="status-bar">
-        <span>{statusMsg}</span>
-        <span>Aktif Tema: {theme.toUpperCase()} | Değişkenler: {variables.length}</span>
-      </footer>
-
-      <UserManualModal open={manualOpen} onClose={() => setManualOpen(false)} />
+      {confirm && (
+        <Modal title="Kaydedilmemiş değişiklikler" size="narrow" onClose={() => setConfirm(null)} footer={
+          <>
+            <button className="aw-secondary" onClick={() => setConfirm(null)}>İptal</button>
+            <button className="aw-dangerbtn" onClick={() => { const c = confirm; setConfirm(null); if (c.kind === "tab") closeTabNow(c.tabId!); else quitApp(); }}>Kaydetme</button>
+            <button className="aw-primary" onClick={async () => {
+              const c = confirm;
+              if (c.kind === "tab") { const t = tabById(c.tabId!); if (t && (await saveTab(t))) { setConfirm(null); closeTabNow(t.id); } }
+              else { for (const t of tabsRef.current.filter(isDirty)) if (!(await saveTab(t))) return; setConfirm(null); quitApp(); }
+            }}>Kaydet</button>
+          </>
+        }>
+          <div>{confirm.kind === "tab" ? `“${tabById(confirm.tabId!)?.title}” belgesindeki değişiklikler kaydedilsin mi?` : "Kaydedilmemiş belgeler var. Çıkmadan önce kaydedilsin mi?"}</div>
+        </Modal>
+      )}
+      {recovery && (
+        <Modal title="Belgeler kurtarılabilir" size="narrow" onClose={() => setRecovery(null)} footer={<><button className="aw-secondary" onClick={() => { kvDel("recovery"); setRecovery(null); }}>Sil</button><button className="aw-primary" onClick={loadRecovery}>Kurtar</button></>}>
+          <div>Önceki oturumda kaydedilmemiş {recovery.tabs.length} belge bulundu ({new Date(recovery.at).toLocaleString("tr-TR")}).</div>
+          <div className="aw-note">{recovery.tabs.map((t: DocTab) => t.title).join(", ")}</div>
+        </Modal>
+      )}
+      {toastApi.msg && <div className="aw-toast">{toastApi.msg}</div>}
     </div>
   );
 }
-
-export default App;

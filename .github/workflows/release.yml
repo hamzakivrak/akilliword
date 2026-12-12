@@ -1,4 +1,4 @@
-name: Build & Release (.exe & .apk)
+name: Windows .exe ve Android .apk derle
 
 on:
   push:
@@ -18,21 +18,20 @@ jobs:
         with:
           node-version: 20
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install dependencies
-        run: npm install
-      - name: Build Windows Installer (.exe)
-        uses: tauri-apps/tauri-action@v0
+      - run: npm install --no-audit --no-fund
+      - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "AkıllıWord ${{ github.ref_name }}"
-          releaseBody: "Windows (.exe) ve Android (.apk) otomatik derleme çıktıları."
+          releaseBody: "Windows kurulum dosyası (.exe / .msi). Web sürümü: https://hamzakivrak.github.io/akilliword"
           releaseDraft: false
           prerelease: false
 
   build-android:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,24 +39,27 @@ jobs:
           node-version: 20
       - uses: actions/setup-java@v4
         with:
-          distribution: "temurin"
+          distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
-      - name: Install Android NDK
+      - name: NDK
         run: |
           sdkmanager "ndk;26.3.11579264"
           echo "NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - name: Install dependencies
-        run: npm install
-      - name: Init & Build Android APK
+      - run: npm install --no-audit --no-fund
+      - name: APK (debug imzalı, doğrudan kurulabilir)
         run: |
           npx tauri android init --ci
-          npx tauri android build --apk --ci
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+          npx tauri android build --apk --debug --ci
+      - uses: actions/upload-artifact@v4
         with:
           name: akilli-word-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+      - name: Sürüme ekle
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/gen/android/app/build/outputs/apk/**/*.apk

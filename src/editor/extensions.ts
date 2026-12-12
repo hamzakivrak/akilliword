@@ -1,0 +1,56 @@
+import StarterKit from "@tiptap/starter-kit";
+import { TextStyle } from "@tiptap/extension-text-style";
+import { Color } from "@tiptap/extension-color";
+import FontFamily from "@tiptap/extension-font-family";
+import Highlight from "@tiptap/extension-highlight";
+import Underline from "@tiptap/extension-underline";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
+import TextAlign from "@tiptap/extension-text-align";
+import Link from "@tiptap/extension-link";
+import { CommentMark, DeletionMark, FontSize, InsertionMark, ListTools, PageBreak, ParagraphAttrs, TableRef } from "./basic";
+import { AwImage, Shape } from "./media";
+import { AwTable, AwTableCell, AwTableHeader, AwTableRow, TableLogic } from "./tables";
+import { TrackChanges } from "./review";
+import { Variables } from "./variables";
+import { PasteTools } from "./paste";
+import { Pagination } from "./pagination";
+
+export function buildExtensions() {
+  return [
+    StarterKit.configure({
+      history: { depth: 300, newGroupDelay: 600 },
+      heading: { levels: [1, 2, 3, 4, 5, 6] },
+      bulletList: { keepMarks: true, keepAttributes: false },
+      orderedList: { keepMarks: true, keepAttributes: false },
+    }),
+    TextStyle,
+    Color,
+    FontFamily,
+    FontSize,
+    Highlight.configure({ multicolor: true }),
+    Underline,
+    Subscript,
+    Superscript,
+    TextAlign.configure({ types: ["heading", "paragraph"] }),
+    Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { rel: "noopener noreferrer nofollow" } }),
+    AwImage,
+    Shape,
+    PageBreak,
+    ParagraphAttrs,
+    ListTools,
+    CommentMark,
+    InsertionMark,
+    DeletionMark,
+    TableRef,
+    AwTable,
+    AwTableRow,
+    AwTableHeader,
+    AwTableCell,
+    TableLogic,
+    TrackChanges,
+    Variables,
+    PasteTools,
+    Pagination,
+  ];
+}

@@ -1,0 +1,328 @@
+import { Extension } from "@tiptap/core";
+import Table from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { TableMap } from "@tiptap/pm/tables";
+import { evaluateFormula, parseNumber, ruleMatches } from "../lib/formula";
+import type { CondRule } from "../types";
+
+const attrOf = (name: string, attr: string) => ({
+  default: null,
+  parseHTML: (el: HTMLElement) => el.getAttribute(attr),
+  renderHTML: (a: any) => (a[name] !== null && a[name] !== undefined && a[name] !== "" ? { [attr]: a[name] } : {}),
+});
+
+const cellAttrs = () => ({
+  background: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-bg") || el.style.backgroundColor || null,
+    renderHTML: (a: any) => (a.background ? { "data-bg": a.background, style: `background-color:${a.background}` } : {}),
+  },
+  vAlign: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-valign"),
+    renderHTML: (a: any) => (a.vAlign ? { "data-valign": a.vAlign, style: `vertical-align:${a.vAlign}` } : {}),
+  },
+  borderWidth: {
+    default: null,
+    parseHTML: (el: HTMLElement) => {
+      const v = el.getAttribute("data-bw");
+      return v === null ? null : Number(v);
+    },
+    renderHTML: (a: any) =>
+      a.borderWidth === null || a.borderWidth === undefined
+        ? {}
+        : { "data-bw": a.borderWidth, style: Number(a.borderWidth) <= 0 ? "border-style:none" : `border-width:${a.borderWidth}px` },
+  },
+  borderColor: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-bc"),
+    renderHTML: (a: any) => (a.borderColor ? { "data-bc": a.borderColor, style: `border-color:${a.borderColor}` } : {}),
+  },
+  formula: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-formula"),
+    renderHTML: (a: any) => (a.formula ? { "data-formula": a.formula, title: "Formül: " + a.formula } : {}),
+  },
+  keyword: attrOf("keyword", "data-keyword"),
+  keywordScope: attrOf("keywordScope", "data-kscope"),
+});
+
+export const AwTable = Table.configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
+export const AwTableRow = TableRow;
+export const AwTableCell = TableCell.extend({
+  addAttributes() {
+    return { ...(this as any).parent?.(), ...cellAttrs() };
+  },
+});
+export const AwTableHeader = TableHeader.extend({
+  addAttributes() {
+    return { ...(this as any).parent?.(), ...cellAttrs() };
+  },
+});
+
+/** Tablo mantığı: formüllerin otomatik yeniden hesabı, anahtar kelime atıflarının eşitlenmesi, koşullu kurallar. */
+const logicKey = new PluginKey("awTableLogic");
+
+function cellAncestor(state: any): { pos: number; node: any } | null {
+  const $from = state.selection.$from;
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type.name === "tableCell" || n.type.name === "tableHeader") return { pos: $from.before(d), node: n };
+  }
+  return null;
+}
+
+export const TableLogic = Extension.create({
+  name: "tableLogic",
+  addStorage() {
+    return { rules: [] as CondRule[], keywords: [] as { key: string; text: string }[] };
+  },
+  addProseMirrorPlugins() {
+    const ext = this;
+    return [
+      new Plugin({
+        key: logicKey,
+        appendTransaction(trs, _old, state) {
+          if (!trs.some((t) => t.docChanged)) return null;
+          if (trs.every((t) => t.getMeta("aw-formula"))) return null;
+          const tr = state.tr;
+          const { schema } = state;
+          let changed = false;
+          const keywords = new Map<string, string>();
+
+          state.doc.descendants((node, pos) => {
+            if (node.type.name !== "table") return;
+            const grid: string[][] = [];
+            const cells: { r: number; c: number; pos: number; node: any; header: boolean }[] = [];
+            node.forEach((row, rowOff, r) => {
+              const line: string[] = [];
+              row.forEach((cell, cellOff, c) => {
+                line.push(cell.textContent.trim());
+                cells.push({ r, c, pos: pos + 1 + rowOff + 1 + cellOff, node: cell, header: cell.type.name === "tableHeader" });
+              });
+              grid.push(line);
+            });
+
+            const fcells = cells.filter((x) => x.node.attrs.formula);
+            const results = new Map<number, string>();
+            if (fcells.length) {
+              for (let pass = 0; pass < 3; pass++) {
+                for (const f of fcells) {
+                  const res = evaluateFormula(f.node.attrs.formula, { grid, row: f.r, col: f.c });
+                  grid[f.r][f.c] = res.text;
+                  results.set(f.pos, res.text);
+                }
+              }
+              for (const f of fcells) {
+                const text = results.get(f.pos)!;
+                if (f.node.textContent.trim() === text) continue;
+                const from = tr.mapping.map(f.pos + 1);
+                const to = tr.mapping.map(f.pos + f.node.nodeSize - 1);
+                const first = f.node.firstChild;
+                const marks = first && first.firstChild ? first.firstChild.marks : [];
+                const para = schema.nodes.paragraph.create(first ? first.attrs : null, text ? schema.text(text, marks) : null);
+                tr.replaceWith(from, to, para);
+                changed = true;
+              }
+            }
+
+            for (const c of cells) {
+              const kw = c.node.attrs.keyword;
+              if (!kw) continue;
+              if (c.node.attrs.keywordScope === "column") {
+                const vals: string[] = [];
+                grid.forEach((line, ri) => {
+                  const cellInfo = cells.find((x) => x.r === ri && x.c === c.c);
+                  if (cellInfo?.header) return;
+                  if (line[c.c]) vals.push(line[c.c]);
+                });
+                keywords.set(kw, vals.join(", "));
+              } else keywords.set(kw, grid[c.r][c.c]);
+            }
+            return false;
+          });
+
+          ext.storage.keywords = Array.from(keywords, ([key, text]) => ({ key, text }));
+
+          state.doc.descendants((node, pos) => {
+            if (node.type.name === "tableRef") {
+              const t = keywords.get(node.attrs.key);
+              if (t !== undefined && t !== node.attrs.text) {
+                tr.setNodeMarkup(tr.mapping.map(pos), undefined, { ...node.attrs, text: t });
+                changed = true;
+              }
+            }
+          });
+
+          if (!changed) return null;
+          tr.setMeta("aw-formula", true);
+          return tr;
+        },
+        props: {
+          decorations(state) {
+            const rules: CondRule[] = ext.storage.rules || [];
+            if (!rules.length) return DecorationSet.empty;
+            const decos: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+                const n = parseNumber(node.textContent);
+                if (n !== null) {
+                  const parts: string[] = [];
+                  for (const r of rules) {
+                    if (!ruleMatches(r.op, r.value, n)) continue;
+                    if (r.color) parts.push(`color:${r.color}`);
+                    if (r.bg) parts.push(`background-color:${r.bg}`);
+                    if (r.bold) parts.push("font-weight:700");
+                  }
+                  if (parts.length) decos.push(Decoration.node(pos, pos + node.nodeSize, { style: parts.join(";") }));
+                }
+                return false;
+              }
+              return true;
+            });
+            return DecorationSet.create(state.doc, decos);
+          },
+          handleKeyDown(view, e) {
+            if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey) return false;
+            const c = cellAncestor(view.state);
+            if (!c || c.node.attrs.formula) return false;
+            const text = c.node.textContent.trim();
+            if (text.length > 1 && text.startsWith("=")) {
+              view.dispatch(view.state.tr.setNodeMarkup(c.pos, undefined, { ...c.node.attrs, formula: text }));
+              return true;
+            }
+            return false;
+          },
+          handleTextInput(view) {
+            const c = cellAncestor(view.state);
+            if (c && c.node.attrs.formula) {
+              // formül hücresine elle yazılırsa formül kaldırılır (kullanıcı değeri üzerine yazıyor)
+              view.dispatch(view.state.tr.setNodeMarkup(c.pos, undefined, { ...c.node.attrs, formula: null }).setMeta("aw-skip", true));
+            }
+            return false;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+// ---------------- tablo araçları ----------------
+
+export interface TableInfo {
+  pos: number;
+  node: any;
+  start: number;
+  map: TableMap;
+}
+
+export function currentTable(state: any): TableInfo | null {
+  const $from = state.selection.$from;
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type.name === "table") return { pos: $from.before(d), node: n, start: $from.start(d), map: TableMap.get(n) };
+  }
+  // tablo düğümü seçiliyse
+  const sel: any = state.selection;
+  if (sel.node && sel.node.type.name === "table") return { pos: sel.from, node: sel.node, start: sel.from + 1, map: TableMap.get(sel.node) };
+  return null;
+}
+
+/** Sütun genişliklerini (px) tüm hücrelere uygular. */
+export function applyColWidths(editor: any, widths: (number | null)[] | null) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const tr = editor.state.tr;
+  const seen = new Set<number>();
+  const { map, start, node } = info;
+  for (let i = 0; i < map.map.length; i++) {
+    const off = map.map[i];
+    if (seen.has(off)) continue;
+    seen.add(off);
+    const col = i % map.width;
+    const cell = node.nodeAt(off);
+    if (!cell) continue;
+    const span = cell.attrs.colspan || 1;
+    let cw: number[] | null = null;
+    if (widths) {
+      const slice = widths.slice(col, col + span);
+      cw = slice.every((w) => w && w > 0) ? (slice as number[]).map((w) => Math.round(w)) : null;
+    }
+    tr.setNodeMarkup(start + off, undefined, { ...cell.attrs, colwidth: cw });
+  }
+  editor.view.dispatch(tr);
+}
+
+export function fitToWindow(editor: any, contentWidthPx: number) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const n = info.map.width;
+  applyColWidths(editor, Array.from({ length: n }, () => contentWidthPx / n));
+}
+
+export function equalColumns(editor: any) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const dom = editor.view.nodeDOM(info.pos) as HTMLElement | null;
+  const table = dom?.querySelector?.("table") || (dom && dom.tagName === "TABLE" ? dom : null);
+  const total = table ? (table as HTMLElement).getBoundingClientRect().width / (editor.storage.pagination?.layout?.scale || 1) : 600;
+  const n = info.map.width;
+  applyColWidths(editor, Array.from({ length: n }, () => total / n));
+}
+
+/** İçeriğe göre sığdır: her sütunun gerçek içerik genişliğini ölçer. */
+export function fitToContent(editor: any, maxWidthPx: number) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const dom = editor.view.nodeDOM(info.pos) as HTMLElement | null;
+  const table = (dom?.querySelector?.("table") || (dom && dom.tagName === "TABLE" ? dom : null)) as HTMLTableElement | null;
+  if (!table) return;
+  const clone = table.cloneNode(true) as HTMLTableElement;
+  clone.querySelectorAll("colgroup").forEach((c) => c.remove());
+  clone.style.cssText = "table-layout:auto;width:auto;min-width:0;max-width:none;position:absolute;visibility:hidden;left:-99999px;top:0";
+  clone.querySelectorAll("td,th").forEach((c) => ((c as HTMLElement).style.whiteSpace = "nowrap"));
+  (editor.view.dom.parentElement || document.body).appendChild(clone);
+  const k = editor.storage.pagination?.layout?.scale || 1;
+  const widths: number[] = Array.from({ length: info.map.width }, () => 36);
+  Array.from(clone.rows).forEach((row) => {
+    let col = 0;
+    Array.from(row.cells).forEach((cell) => {
+      const span = cell.colSpan || 1;
+      if (span === 1) widths[col] = Math.max(widths[col], Math.ceil(cell.getBoundingClientRect().width / k) + 2);
+      col += span;
+    });
+  });
+  clone.remove();
+  const sum = widths.reduce((a, b) => a + b, 0);
+  const out = sum > maxWidthPx ? widths.map((w) => (w * maxWidthPx) / sum) : widths;
+  applyColWidths(editor, out);
+}
+
+/** Tüm tablo hücrelerine öznitelik uygular (ör. kenarlık). */
+export function setAllCells(editor: any, patch: Record<string, any>) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const tr = editor.state.tr;
+  info.node.descendants((n: any, off: number) => {
+    if (n.type.name === "tableCell" || n.type.name === "tableHeader") {
+      tr.setNodeMarkup(info.start + off, undefined, { ...n.attrs, ...patch });
+      return false;
+    }
+    return true;
+  });
+  editor.view.dispatch(tr);
+}
+
+/** Verilen satır/sütun sayısına göre sıfırdan tablo oluşturur. */
+export function insertTableRC(editor: any, rows: number, cols: number, header: boolean) {
+  editor.chain().focus().insertTable({ rows: Math.max(1, rows), cols: Math.max(1, cols), withHeaderRow: header }).run();
+}
+
+/** Seçili hücreyi (veya imlecin hücresini) döndürür. */
+export function activeCell(editor: any) {
+  return cellAncestor(editor.state);
+}

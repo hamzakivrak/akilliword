@@ -1,0 +1,360 @@
+import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+
+/** Yazı boyutu (textStyle işaretine eklenir). */
+export const FontSize = Extension.create({
+  name: "fontSize",
+  addOptions() {
+    return { types: ["textStyle"] };
+  },
+  addGlobalAttributes() {
+    return [
+      {
+        types: this.options.types,
+        attributes: {
+          fontSize: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.style.fontSize || null,
+            renderHTML: (a: any) => (a.fontSize ? { style: `font-size:${a.fontSize}` } : {}),
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    return {
+      setFontSize:
+        (size: string) =>
+        ({ chain }: any) =>
+          chain().setMark("textStyle", { fontSize: size }).run(),
+      unsetFontSize:
+        () =>
+        ({ chain }: any) =>
+          chain().setMark("textStyle", { fontSize: null }).removeEmptyTextStyle().run(),
+    } as any;
+  },
+});
+
+const num = (v: string | null | undefined): number | null => {
+  if (!v) return null;
+  const m = String(v).match(/^(-?[\d.]+)\s*(cm|pt|px)?$/i);
+  if (!m) return null;
+  let n = parseFloat(m[1]);
+  const u = (m[2] || "cm").toLowerCase();
+  if (u === "pt") n = n / 28.3465;
+  if (u === "px") n = n / 37.795;
+  return Math.round(n * 100) / 100;
+};
+
+/** Paragraf ve liste özellikleri: satır aralığı, girinti, ilk satır girintisi, paragraf sonrası boşluk, liste stili. */
+export const ParagraphAttrs = Extension.create({
+  name: "paragraphAttrs",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["paragraph", "heading"],
+        attributes: {
+          lineHeight: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.style.lineHeight || null,
+            renderHTML: (a: any) => (a.lineHeight ? { style: `line-height:${a.lineHeight}` } : {}),
+          },
+          indent: {
+            default: null,
+            parseHTML: (el: HTMLElement) => num(el.style.marginLeft),
+            renderHTML: (a: any) => (a.indent ? { style: `margin-left:${a.indent}cm` } : {}),
+          },
+          firstLine: {
+            default: null,
+            parseHTML: (el: HTMLElement) => num(el.style.textIndent),
+            renderHTML: (a: any) => (a.firstLine ? { style: `text-indent:${a.firstLine}cm` } : {}),
+          },
+          spaceAfter: {
+            default: null,
+            parseHTML: (el: HTMLElement) => {
+              const v = el.style.marginBottom;
+              const m = v && v.match(/^([\d.]+)pt$/);
+              return m ? parseFloat(m[1]) : null;
+            },
+            renderHTML: (a: any) => (a.spaceAfter !== null && a.spaceAfter !== undefined ? { style: `margin-bottom:${a.spaceAfter}pt` } : {}),
+          },
+        },
+      },
+      {
+        types: ["bulletList", "orderedList"],
+        attributes: {
+          listStyle: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-list-style"),
+            renderHTML: (a: any) => {
+              const out: Record<string, any> = {};
+              if (a.listStyle) out["data-list-style"] = a.listStyle;
+              if (a.start && Number(a.start) !== 1) out.style = `--aw-start:${Number(a.start)}`;
+              return out;
+            },
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    const setPara =
+      (attrs: Record<string, any>) =>
+      ({ chain }: any) =>
+        chain().updateAttributes("paragraph", attrs).updateAttributes("heading", attrs).run();
+    return {
+      setLineHeight: (v: string | null) => setPara({ lineHeight: v }),
+      setIndent: (cm: number | null) => setPara({ indent: cm || null }),
+      setFirstLine: (cm: number | null) => setPara({ firstLine: cm || null }),
+      setSpaceAfter: (pt: number | null) => setPara({ spaceAfter: pt }),
+      changeIndent:
+        (delta: number) =>
+        ({ editor, chain }: any) => {
+          if (editor.isActive("listItem")) return delta > 0 ? chain().sinkListItem("listItem").run() : chain().liftListItem("listItem").run();
+          const cur = Number(editor.getAttributes("paragraph").indent || editor.getAttributes("heading").indent || 0);
+          const next = Math.max(0, Math.round((cur + delta) * 100) / 100);
+          return setPara({ indent: next || null })({ chain });
+        },
+    } as any;
+  },
+});
+
+// ---------- listeler ----------
+
+export const LIST_STYLES: { id: string; label: string; sample: string; kind: "bullet" | "ordered" }[] = [
+  { id: "disc", label: "Dolu daire", sample: "•", kind: "bullet" },
+  { id: "circle", label: "Boş daire", sample: "◦", kind: "bullet" },
+  { id: "square", label: "Kare", sample: "▪", kind: "bullet" },
+  { id: "dash", label: "Tire", sample: "–", kind: "bullet" },
+  { id: "arrow", label: "Ok", sample: "➤", kind: "bullet" },
+  { id: "check", label: "Onay işareti", sample: "✓", kind: "bullet" },
+  { id: "decimal", label: "1. 2. 3.", sample: "1.", kind: "ordered" },
+  { id: "decimal-paren", label: "1) 2) 3)", sample: "1)", kind: "ordered" },
+  { id: "lower-alpha", label: "a. b. c.", sample: "a.", kind: "ordered" },
+  { id: "lower-alpha-paren", label: "a) b) c)", sample: "a)", kind: "ordered" },
+  { id: "upper-alpha", label: "A. B. C.", sample: "A.", kind: "ordered" },
+  { id: "lower-roman", label: "i. ii. iii.", sample: "i.", kind: "ordered" },
+  { id: "upper-roman", label: "I. II. III.", sample: "I.", kind: "ordered" },
+  { id: "legal", label: "1. 1.1 1.1.1", sample: "1.1", kind: "ordered" },
+  { id: "outline", label: "1. a. i. (anahat)", sample: "a.", kind: "ordered" },
+];
+
+const MULTI = new Set(["legal", "outline"]);
+
+function isList(n: any) {
+  return n && (n.type.name === "bulletList" || n.type.name === "orderedList");
+}
+
+/** İmleci içeren en içteki liste (pos, node, depth). */
+export function innermostList(state: any): { pos: number; node: any; depth: number } | null {
+  const $from = state.selection.$from;
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (isList(n)) return { pos: $from.before(d), node: n, depth: d };
+  }
+  return null;
+}
+
+/** Çok düzeyli stiller (1.1, anahat) alt listelere otomatik taşınır; numaralama karışmaz. */
+const normalizeKey = new PluginKey("awListNormalize");
+
+export const ListTools = Extension.create({
+  name: "listTools",
+  addCommands() {
+    return {
+      setListStyle:
+        (style: string, kind: "bullet" | "ordered") =>
+        ({ state, tr, dispatch, chain, editor }: any) => {
+          let cur = innermostList(state);
+          const wantType = kind === "ordered" ? "orderedList" : "bulletList";
+          if (!cur || cur.node.type.name !== wantType) {
+            const ok = kind === "ordered" ? chain().focus().toggleOrderedList().run() : chain().focus().toggleBulletList().run();
+            if (!ok) return false;
+            cur = innermostList(editor.state);
+            if (!cur) return false;
+            const t2 = editor.state.tr;
+            t2.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, listStyle: style });
+            editor.view.dispatch(t2);
+            return true;
+          }
+          if (dispatch) {
+            tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, listStyle: style });
+            dispatch(tr);
+          }
+          return true;
+        },
+      restartNumbering:
+        () =>
+        ({ state, tr, dispatch }: any) => {
+          const cur = innermostList(state);
+          if (!cur || cur.node.type.name !== "orderedList") return false;
+          if (dispatch) dispatch(tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: 1 }));
+          return true;
+        },
+      setListStart:
+        (n: number) =>
+        ({ state, tr, dispatch }: any) => {
+          const cur = innermostList(state);
+          if (!cur || cur.node.type.name !== "orderedList") return false;
+          if (dispatch) dispatch(tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: Math.max(0, Math.round(n)) }));
+          return true;
+        },
+      /** Aynı düzeydeki önceki numaralı listeden devam eder. `which` = kaç liste geriye (1 = hemen önceki). */
+      continueNumbering:
+        (which = 1) =>
+        ({ state, tr, dispatch }: any) => {
+          const cur = innermostList(state);
+          if (!cur || cur.node.type.name !== "orderedList") return false;
+          const $pos = state.doc.resolve(cur.pos);
+          const parent = $pos.parent;
+          const idx = $pos.index();
+          let found = 0;
+          for (let i = idx - 1; i >= 0; i--) {
+            const sib = parent.child(i);
+            if (sib.type.name === "orderedList") {
+              found++;
+              if (found === which) {
+                const start = (Number(sib.attrs.start) || 1) + sib.childCount;
+                if (dispatch) dispatch(tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start, listStyle: cur.node.attrs.listStyle || sib.attrs.listStyle }));
+                return true;
+              }
+            }
+          }
+          return false;
+        },
+    } as any;
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: normalizeKey,
+        appendTransaction(trs, _old, state) {
+          if (!trs.some((t) => t.docChanged)) return null;
+          const tr = state.tr;
+          let changed = false;
+          state.doc.descendants((node, pos, parent, index) => {
+            void parent;
+            void index;
+            if (node.type.name !== "orderedList") return;
+            // üst zincirdeki çok düzeyli stili bul
+            const $p = state.doc.resolve(pos);
+            for (let d = $p.depth; d > 0; d--) {
+              const anc = $p.node(d);
+              if (anc.type.name === "orderedList" && MULTI.has(anc.attrs.listStyle)) {
+                if (node.attrs.listStyle !== anc.attrs.listStyle) {
+                  tr.setNodeMarkup(pos, undefined, { ...node.attrs, listStyle: anc.attrs.listStyle });
+                  changed = true;
+                }
+                break;
+              }
+            }
+          });
+          if (!changed) return null;
+          tr.setMeta("aw-skip", true);
+          return tr;
+        },
+      }),
+    ];
+  },
+});
+
+// ---------- sayfa sonu ----------
+
+export const PageBreak = Node.create({
+  name: "pageBreak",
+  group: "block",
+  atom: true,
+  selectable: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="page-break"]' }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["div", mergeAttributes({ "data-type": "page-break", class: "aw-pagebreak" }, HTMLAttributes)];
+  },
+  addCommands() {
+    return {
+      insertPageBreak:
+        () =>
+        ({ chain }: any) =>
+          chain().insertContent([{ type: "pageBreak" }, { type: "paragraph" }]).run(),
+    } as any;
+  },
+});
+
+// ---------- işaretler: yorum, ekleme, silme ----------
+
+export const CommentMark = Mark.create({
+  name: "comment",
+  excludes: "",
+  inclusive: false,
+  addAttributes() {
+    return {
+      commentId: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.getAttribute("data-comment-id"),
+        renderHTML: (a: any) => ({ "data-comment-id": a.commentId }),
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-comment-id]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", mergeAttributes({ class: "aw-comment" }, HTMLAttributes), 0];
+  },
+});
+
+const trackAttrs = {
+  author: { default: "Yazar", parseHTML: (el: HTMLElement) => el.getAttribute("data-author") || "Yazar", renderHTML: (a: any) => ({ "data-author": a.author }) },
+  date: { default: "", parseHTML: (el: HTMLElement) => el.getAttribute("data-date") || "", renderHTML: (a: any) => ({ "data-date": a.date }) },
+};
+
+export const InsertionMark = Mark.create({
+  name: "insertion",
+  inclusive: true,
+  addAttributes() {
+    return trackAttrs;
+  },
+  parseHTML() {
+    return [{ tag: "ins[data-author]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["ins", mergeAttributes({ class: "aw-ins" }, HTMLAttributes), 0];
+  },
+});
+
+export const DeletionMark = Mark.create({
+  name: "deletion",
+  inclusive: false,
+  addAttributes() {
+    return trackAttrs;
+  },
+  parseHTML() {
+    return [{ tag: "del[data-author]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["del", mergeAttributes({ class: "aw-del" }, HTMLAttributes), 0];
+  },
+});
+
+// ---------- tablo verisi atfı (senkron) ----------
+
+export const TableRef = Node.create({
+  name: "tableRef",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      key: { default: "", parseHTML: (el: HTMLElement) => el.getAttribute("data-ref-key") || "", renderHTML: (a: any) => ({ "data-ref-key": a.key }) },
+      text: { default: "", parseHTML: (el: HTMLElement) => el.textContent || "", renderHTML: () => ({}) },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-ref-key]" }];
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return ["span", mergeAttributes({ class: "aw-ref", title: `Tablo verisi: ${node.attrs.key}` }, HTMLAttributes), String(node.attrs.text || `⟦${node.attrs.key}⟧`)];
+  },
+});
