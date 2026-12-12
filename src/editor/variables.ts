@@ -94,11 +94,16 @@ export const Variables = Extension.create({
     const items = (query: string): PopupItem[] => {
       const q = query.toLowerCase();
       const out: PopupItem[] = [];
+      const ranked: { r: number; it: PopupItem }[] = [];
       for (const v of st.variables as SmartVariable[]) {
         if (!v.key.startsWith("@@")) continue;
-        const k = v.key.slice(2);
-        if (!q || k.toLowerCase().includes(q)) out.push({ kind: "var", key: v.key, label: v.key, preview: v.text.slice(0, 60) });
+        const k = v.key.slice(2).toLowerCase();
+        // eşleşme sırası: tam eşleşme > başlangıç > içerme (ilk tanımlanan değil, en iyi eşleşen seçilir)
+        const r = !q ? 2 : k === q ? 0 : k.startsWith(q) ? 1 : k.includes(q) ? 2 : -1;
+        if (r >= 0) ranked.push({ r, it: { kind: "var", key: v.key, label: v.key, preview: v.text.slice(0, 60) } });
       }
+      ranked.sort((a, b) => a.r - b.r || a.it.key.length - b.it.key.length);
+      for (const x of ranked) out.push(x.it);
       const kws: { key: string; text: string }[] = (ext.editor.storage as any).tableLogic?.keywords || [];
       for (const k of kws) if (!q || k.key.toLowerCase().includes(q)) out.push({ kind: "ref", key: k.key, label: "@@" + k.key + "  (tablo)", preview: k.text.slice(0, 60) });
       return out.slice(0, 8);
@@ -188,7 +193,8 @@ export const Variables = Extension.create({
                 const list = items(t.token.slice(2));
                 if (list.length) {
                   const c = view.coordsAtPos(sel.from);
-                  const index = st.popup.open && st.popup.from === t.start ? Math.min(st.popup.index, list.length - 1) : 0;
+                  const sameQuery = st.popup.open && st.popup.from === t.start && st.popup.to === sel.from;
+                  const index = sameQuery ? Math.min(st.popup.index, list.length - 1) : 0;
                   const next: PopupState = { open: true, from: t.start, to: sel.from, items: list, index, left: c.left, top: c.bottom };
                   const prev = st.popup;
                   if (!prev.open || prev.from !== next.from || prev.to !== next.to || prev.items.length !== next.items.length || prev.index !== next.index) setPopup(next);

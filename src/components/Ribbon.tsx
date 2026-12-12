@@ -172,6 +172,8 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
       );
     case "header-edit": return <B key={id} t="Üst bilgiyi / anteti düzenle" dis={!has} onClick={() => x.dlg("region", { kind: x.tab?.page.differentFirstPage ? "first" : "header" })}>Üst bilgi</B>;
     case "footer-edit": return <B key={id} t="Alt bilgiyi düzenle" dis={!has} onClick={() => x.dlg("region", { kind: "footer" })}>Alt bilgi</B>;
+    case "toc": return <B key={id} t="İçindekiler ekle (başlıklardan otomatik, canlı)" dis={!has} onClick={() => (e.commands as any).insertToc(3)}>☰ İçindekiler</B>;
+    case "footnote": return <B key={id} t="Dipnot ekle" dis={!has} onClick={() => { const t = window.prompt("Dipnot metni:"); if (t) (e.commands as any).insertFootnote(t); }}>¹ Dipnot</B>;
     case "page-break": return <B key={id} t="Sayfa sonu (Ctrl+Enter)" dis={!has} onClick={() => e.chain().focus().insertPageBreak().run()}>⤓ Sayfa sonu</B>;
     case "page-number":
     case "page-number-settings": return <B key={id} t="Sayfa numaralandırma" dis={!has} onClick={() => x.dlg("numbering")}>№ Sayfa no</B>;

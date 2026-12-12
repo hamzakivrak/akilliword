@@ -237,7 +237,7 @@ export default function App() {
       let mime = SAVE_TYPES.find((s) => s.ext === fmt)?.mime || "application/octet-stream";
       const e = getEditorFor(t);
       if (fmt === "docx") {
-        bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author });
+        bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author, toc: ([0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) as any)?.storage?.toc?.entries });
       } else if (fmt === "html") {
         bytes = textBytes(htmlDocument(stripExt(t.title), e ? e.getHTML() : "", t.page, t.baseFont, t.baseSize));
       } else if (fmt === "md") bytes = textBytes(jsonToMarkdown(doc));
@@ -327,6 +327,16 @@ export default function App() {
   // ---- global kısayollar ----
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "a" && ed) {
+        const t = ev.target as HTMLElement | null;
+        const inField = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable === true && !t.closest(".ProseMirror"));
+        if (!inField) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ed.chain().focus().selectAll().run();
+          return;
+        }
+      }
       for (const [k, spec] of Object.entries(cfg.shortcuts)) {
         const a = SHORTCUT_ACTIONS[k];
         if (a && matchShortcut(spec as string, ev)) {

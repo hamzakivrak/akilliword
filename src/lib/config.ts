@@ -120,7 +120,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       groups: [
         { label: "Tablo", items: ["table-insert"] },
         { label: "Çizim", items: ["image-insert", "shape-gallery"] },
-        { label: "Sayfa", items: ["header-edit", "footer-edit", "page-break", "page-number"] },
+        { label: "Sayfa", items: ["header-edit", "footer-edit", "page-break", "page-number", "toc", "footnote"] },
         { label: "Metin", items: ["link", "variables", "table-ref", "special-chars"] },
       ],
     },

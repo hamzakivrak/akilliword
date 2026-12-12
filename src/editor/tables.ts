@@ -42,6 +42,28 @@ const cellAttrs = () => ({
     parseHTML: (el: HTMLElement) => el.getAttribute("data-bc"),
     renderHTML: (a: any) => (a.borderColor ? { "data-bc": a.borderColor, style: `border-color:${a.borderColor}` } : {}),
   },
+  borders: {
+    default: null,
+    parseHTML: (el: HTMLElement) => {
+      const v = el.getAttribute("data-borders");
+      try {
+        return v ? JSON.parse(v) : null;
+      } catch {
+        return null;
+      }
+    },
+    renderHTML: (a: any) => {
+      const b = a.borders;
+      if (!b) return {};
+      const st = ["top", "right", "bottom", "left"].map((k) => `border-${k}:${b[k] || "none"}`).join(";");
+      return { "data-borders": JSON.stringify(b), style: st };
+    },
+  },
+  padding: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-padding"),
+    renderHTML: (a: any) => (a.padding ? { "data-padding": a.padding, style: `padding:${a.padding}` } : {}),
+  },
   formula: {
     default: null,
     parseHTML: (el: HTMLElement) => el.getAttribute("data-formula"),
@@ -52,7 +74,21 @@ const cellAttrs = () => ({
 });
 
 export const AwTable = Table.configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
-export const AwTableRow = TableRow;
+export const AwTableRow = TableRow.extend({
+  addAttributes() {
+    return {
+      ...(this as any).parent?.(),
+      height: {
+        default: null,
+        parseHTML: (el: HTMLElement) => {
+          const v = el.getAttribute("data-h");
+          return v ? Number(v) : null;
+        },
+        renderHTML: (a: any) => (a.height ? { "data-h": a.height, style: `height:${a.height}px` } : {}),
+      },
+    };
+  },
+});
 export const AwTableCell = TableCell.extend({
   addAttributes() {
     return { ...(this as any).parent?.(), ...cellAttrs() };

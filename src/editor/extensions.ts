@@ -15,6 +15,7 @@ import { TrackChanges } from "./review";
 import { Variables } from "./variables";
 import { PasteTools } from "./paste";
 import { Pagination } from "./pagination";
+import { Footnote, Toc } from "./notes";
 
 export function buildExtensions() {
   return [
@@ -43,6 +44,8 @@ export function buildExtensions() {
     InsertionMark,
     DeletionMark,
     TableRef,
+    Footnote,
+    Toc,
     AwTable,
     AwTableRow,
     AwTableHeader,

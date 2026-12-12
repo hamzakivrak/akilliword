@@ -7,6 +7,7 @@ import { loadImageFile } from "../lib/imageUtil";
 import { activeCell, setAllCells } from "../editor/tables";
 import { captureStyle, selectedText } from "../editor/commands";
 import { countWords } from "../state";
+import { headerToKey, readTableFile } from "../lib/tableImport";
 
 export interface DlgProps {
   x: Ctx;
@@ -189,6 +190,25 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
   const [text, setText] = useState(sel);
   const [list, setList] = useState<SmartVariable[]>(vars);
   const [useJson, setUseJson] = useState(!!sel);
+  const [tbl, setTbl] = useState<{ name: string; rows: string[][] } | null>(null);
+  const [rec, setRec] = useState(0);
+  const [syncDoc, setSyncDoc] = useState(true);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const loadTbl = async (f: File) => {
+    try {
+      const rows = await readTableFile(f);
+      if (rows.length < 2) { x.toast("Tabloda başlık + en az bir veri satırı olmalı"); return; }
+      setTbl({ name: f.name, rows }); setRec(0);
+    } catch { x.toast("Dosya okunamadı"); }
+  };
+  const applyRec = () => {
+    if (!tbl) return;
+    const head = tbl.rows[0], row = tbl.rows[rec + 1] || [];
+    const fresh: SmartVariable[] = [];
+    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: tbl.name }); });
+    const keys = new Set(fresh.map((v) => v.key));
+    setList([...list.filter((v) => !(keys.has(v.key) || v.source === tbl.name)), ...fresh]);
+  };
   const add = () => {
     let k = key.trim();
     if (!k || !text.trim()) return;
@@ -204,14 +224,38 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
     setKey(""); setText("");
   };
   return (
-    <Modal title="Kişisel değişkenler" size="wide" onClose={close} footer={<Foot close={close} ok={() => { setVars(list); close(); }} okLabel="Kaydet" />}>
+    <Modal title="Kişisel değişkenler" size="wide" onClose={close} footer={<Foot close={close} ok={() => {
+      if (syncDoc && e) {
+        // değeri değişen değişkenlerin eski metnini belgede yenisiyle değiştir
+        const changes = list.map((v) => ({ o: vars.find((y) => y.key === v.key)?.text, n: v.text })).filter((c) => c.o && c.o.length >= 3 && c.o !== c.n && !c.o.includes("\n") && !c.n.includes("\n"));
+        if (changes.length) {
+          const tr = e.state.tr;
+          const found: { from: number; to: number; n: string }[] = [];
+          e.state.doc.descendants((nd: any, pos: number) => {
+            if (!nd.isText) return;
+            for (const c of changes) { let i = nd.text.indexOf(c.o!); while (i >= 0) { found.push({ from: pos + i, to: pos + i + c.o!.length, n: c.n }); i = nd.text.indexOf(c.o!, i + c.o!.length); } }
+          });
+          found.sort((a, b) => b.from - a.from).forEach((f) => tr.insertText(f.n, f.from, f.to));
+          if (found.length) { e.view.dispatch(tr); x.toast(found.length + " yerde değer güncellendi"); }
+        }
+      }
+      setVars(list); close();
+    }} okLabel="Kaydet" />}>
       <div className="aw-note">Metin içinde <b>@@anahtar</b> yazıp boşluk, noktalama veya Enter/Tab'a basınca karşılığı yerleşir. <b>@@</b> yazınca öneri listesi açılır; tablo anahtar kelimeleri de burada görünür.</div>
+      <div className="aw-row">
+        <input ref={fileRef} type="file" accept=".xlsx,.csv,.tsv,.txt" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) loadTbl(f); ev.target.value = ""; }} />
+        <button className="aw-secondary" onClick={() => fileRef.current?.click()}>Tablodan yükle (xlsx/csv)…</button>
+        {tbl && <><select className="aw-in" value={rec} onChange={(ev) => setRec(Number(ev.target.value))}>{tbl.rows.slice(1).map((r, i) => <option key={i} value={i}>{i + 1}. {(r[1] || r[0] || "").slice(0, 40)}</option>)}</select><button className="aw-primary" onClick={applyRec}>Bu kaydı değişkenlere ata</button></>}
+      </div>
+      <Field label="Kaydedince belgedeki eski değerleri yenisiyle değiştir" inline><input type="checkbox" checked={syncDoc} onChange={(ev) => setSyncDoc(ev.target.checked)} /></Field>
+      {tbl && <div className="aw-note">İlk satır başlık sayılır: her sütun başlığı <b>@@başlık</b> değişkeni olur (boşluklar _ olur). Kayıt seçip tekrar atayınca değerler değişir.</div>}
       <div className="aw-row"><input className="aw-in" placeholder="Anahtar (ör. adres → @@adres)" value={key} onChange={(ev) => setKey(ev.target.value)} />{sel && <Field label="Biçimi koru" inline><input type="checkbox" checked={useJson} onChange={(ev) => setUseJson(ev.target.checked)} /></Field>}</div>
       <textarea className="aw-ta" placeholder="Yerleşecek metin (çok satırlı olabilir)" value={text} onChange={(ev) => setText(ev.target.value)} />
       <div><button className="aw-primary" onClick={add}>Ekle / güncelle</button></div>
       <div className="aw-list">
         {list.map((v) => (
           <div key={v.key}><b style={{ minWidth: 90 }}>{v.key}</b><span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.text}</span>
+            {v.text.length >= 3 && e && <span className="aw-note" title="Belgede bu değerin geçtiği yer sayısı">{(e.getText().split(v.text).length - 1)} yerde</span>}
             <button className="aw-secondary" onClick={() => { setKey(v.key); setText(v.text); }}>Düzenle</button>
             <button className="aw-secondary" onClick={() => setList(list.filter((y) => y.key !== v.key))}>Sil</button></div>
         ))}
@@ -277,8 +321,8 @@ function BorderDlg({ x, close }: DlgProps) {
   const [c, setC] = useState("#555555");
   const apply = (all: boolean) => {
     const e = x.ed;
-    if (all) setAllCells(e, { borderWidth: w, borderColor: c });
-    else e.chain().focus().setCellAttribute("borderWidth", w).setCellAttribute("borderColor", c).run();
+    if (all) setAllCells(e, { borderWidth: w, borderColor: c, borders: null });
+    else e.chain().focus().setCellAttribute("borders", null).setCellAttribute("borderWidth", w).setCellAttribute("borderColor", c).run();
     close();
   };
   return (

@@ -69,6 +69,15 @@ export const ParagraphAttrs = Extension.create({
             parseHTML: (el: HTMLElement) => num(el.style.textIndent),
             renderHTML: (a: any) => (a.firstLine ? { style: `text-indent:${a.firstLine}cm` } : {}),
           },
+          spaceBefore: {
+            default: null,
+            parseHTML: (el: HTMLElement) => {
+              const v = el.style.paddingTop;
+              const m = v && v.match(/^([\d.]+)pt$/);
+              return m ? parseFloat(m[1]) : null;
+            },
+            renderHTML: (a: any) => (a.spaceBefore !== null && a.spaceBefore !== undefined ? { style: `padding-top:${a.spaceBefore}pt` } : {}),
+          },
           spaceAfter: {
             default: null,
             parseHTML: (el: HTMLElement) => {
@@ -97,6 +106,29 @@ export const ParagraphAttrs = Extension.create({
       },
     ];
   },
+  addKeyboardShortcuts() {
+    const shift = (delta: number) => () => {
+      const ed: any = this.editor;
+      if (ed.isActive("listItem") || ed.isActive("tableCell") || ed.isActive("tableHeader")) return false;
+      const { state, view } = ed;
+      const { from, to, empty, $from } = state.selection;
+      if (empty && $from.parentOffset !== 0) return false; // satır ortasında: varsayılan davranış
+      const tr = state.tr;
+      state.doc.nodesBetween(from, to, (n: any, pos: number) => {
+        if (n.type.name === "paragraph" || n.type.name === "heading") {
+          const cur = Number(n.attrs.firstLine || 0);
+          const next = Math.max(0, Math.round((cur + delta) * 100) / 100);
+          tr.setNodeMarkup(pos, undefined, { ...n.attrs, firstLine: next || null });
+          return false;
+        }
+        return true;
+      });
+      if (!tr.docChanged) return false;
+      view.dispatch(tr);
+      return true;
+    };
+    return { Tab: shift(1), "Shift-Tab": shift(-1) };
+  },
   addCommands() {
     const setPara =
       (attrs: Record<string, any>) =>
@@ -107,6 +139,7 @@ export const ParagraphAttrs = Extension.create({
       setIndent: (cm: number | null) => setPara({ indent: cm || null }),
       setFirstLine: (cm: number | null) => setPara({ firstLine: cm || null }),
       setSpaceAfter: (pt: number | null) => setPara({ spaceAfter: pt }),
+      setSpaceBefore: (pt: number | null) => setPara({ spaceBefore: pt }),
       changeIndent:
         (delta: number) =>
         ({ editor, chain }: any) => {

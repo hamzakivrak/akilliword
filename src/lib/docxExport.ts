@@ -7,9 +7,12 @@ import {
   DeletedTextRun,
   Document,
   ExternalHyperlink,
+  FootnoteReferenceRun,
+  LeaderType,
   Footer,
   Header,
   HeadingLevel,
+  HeightRule,
   HorizontalPositionAlign,
   HorizontalPositionRelativeFrom,
   ImageRun,
@@ -49,6 +52,7 @@ export interface ExportInput {
   baseFont: string;
   baseSize: number;
   author: string;
+  toc?: { level: number; text: string; page: number }[];
 }
 
 export interface Raster {
@@ -108,6 +112,8 @@ interface Ctx {
   commentIds: Map<string, number>;
   pendingPageBreak: boolean;
   seq: number;
+  footnotes: Record<number, { children: Paragraph[] }>;
+  fnSeq: number;
 }
 
 const BULLET_CHARS: Record<string, string> = { disc: "•", circle: "◦", square: "▪", dash: "–", arrow: "➤", check: "✓" };
@@ -249,6 +255,12 @@ function inlineChildren(nodes: JNode[] | undefined, ctx: Ctx, fx?: CellFx): Para
       out.push(imageRun(n));
       continue;
     }
+    if (n.type === "footnote") {
+      const id = ++ctx.fnSeq;
+      ctx.footnotes[id] = { children: [new Paragraph({ children: [new TextRun({ text: String(n.attrs?.text ?? "") })] })] };
+      out.push(new FootnoteReferenceRun(id));
+      continue;
+    }
     if (n.type === "tableRef") n = { type: "text", text: String(n.attrs?.text ?? "") };
     if (n.type === "hardBreak") {
       out.push(new TextRun({ break: 1 }));
@@ -289,8 +301,18 @@ function paragraphOpts(node: JNode, extra: { numbering?: { reference: string; le
   const o: any = {};
   const al = alignOf(a.textAlign);
   if (al) o.alignment = al;
-  const line = a.lineHeight ? Math.round(parseFloat(a.lineHeight) * 240) : undefined;
-  if (line && Number.isFinite(line)) o.spacing = { line, lineRule: LineRuleType.AUTO };
+  const sp: any = {};
+  if (a.lineHeight) {
+    const isPt = /pt$/.test(String(a.lineHeight));
+    const v = parseFloat(a.lineHeight);
+    if (Number.isFinite(v) && v > 0) {
+      sp.line = Math.round(isPt ? v * 20 : v * 240);
+      sp.lineRule = isPt ? LineRuleType.AT_LEAST : LineRuleType.AUTO;
+    }
+  }
+  if (a.spaceAfter !== null && a.spaceAfter !== undefined) sp.after = Math.round(Number(a.spaceAfter) * 20);
+  if (a.spaceBefore !== null && a.spaceBefore !== undefined) sp.before = Math.round(Number(a.spaceBefore) * 20);
+  if (Object.keys(sp).length) o.spacing = sp;
   const left = (a.indent ? Math.round(parseFloat(a.indent) * 567) : 0) + (extra.left || 0);
   const first = a.firstLine ? Math.round(parseFloat(a.firstLine) * 567) : 0;
   if (left || first) o.indent = { left: left || undefined, firstLine: first || undefined };
@@ -325,6 +347,23 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
       const lvl = Math.min(6, Math.max(1, node.attrs?.level || 1));
       const o = paragraphOpts(node);
       return [new Paragraph(withBreak({ ...o, heading: HEADINGS[lvl - 1], children: inlineChildren(node.content, ctx, opts.fx) }))];
+    }
+    case "toc": {
+      let entries = ctx.input.toc;
+      if (!entries) {
+        entries = [];
+        const max = node.attrs?.maxLevel || 3;
+        const walk = (n: JNode) => {
+          if (n.type === "heading" && (n.attrs?.level || 1) <= max) entries!.push({ level: n.attrs?.level || 1, text: (n.content || []).map((c) => c.text || "").join(""), page: 0 });
+          else (n.content || []).forEach(walk);
+        };
+        walk(ctx.input.doc as JNode);
+      }
+      const out: Paragraph[] = [new Paragraph(withBreak({ alignment: AlignmentType.CENTER, spacing: { after: 120 }, children: [new TextRun({ text: String(node.attrs?.title || "İÇİNDEKİLER"), bold: true })] }))];
+      for (const e of entries) {
+        out.push(new Paragraph({ tabStops: [{ type: TabStopType.RIGHT, position: ctx.textWidthTw, leader: LeaderType.DOT }], indent: { left: (e.level - 1) * 360 }, spacing: { after: 40 }, children: [new TextRun({ text: e.text }), new TextRun({ children: [new Tab(), e.page ? String(e.page) : ""] })] }));
+      }
+      return out;
     }
     case "pageBreak": {
       ctx.pendingPageBreak = true;
@@ -476,6 +515,12 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
       const bgHex = fx.bg || cssColorToHex(a.background) || (isHead ? "F3F4F6" : undefined);
       let inner = await blocks(cell.content, ctx, { fx: { bold: fx.bold, color: fx.color } });
       if (inner.length === 0 || inner[inner.length - 1] instanceof Table) inner.push(new Paragraph({ children: [] }));
+      const cssB = (v?: string): any => {
+        if (!v || v === "none") return { style: BorderStyle.NONE, size: 0, color: "auto" };
+        const m = v.match(/([\d.]+)px\s+(\w+)\s+(#[0-9a-fA-F]{3,8}|\w+)/);
+        if (!m) return { style: BorderStyle.SINGLE, size: 4, color: "000000" };
+        return { style: m[2] === "double" ? BorderStyle.DOUBLE : m[2] === "dashed" ? BorderStyle.DASHED : m[2] === "dotted" ? BorderStyle.DOTTED : BorderStyle.SINGLE, size: Math.max(2, Math.round(parseFloat(m[1]) * 6)), color: cssColorToHex(m[3]) || "000000" };
+      };
       const bw = a.borderWidth === undefined || a.borderWidth === null || a.borderWidth === "" ? 1 : Number(a.borderWidth);
       const bcol = cssColorToHex(a.borderColor) || "A0A0A0";
       const border = bw <= 0 ? { style: BorderStyle.NONE, size: 0, color: "auto" } : { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(bw * 6)), color: bcol };
@@ -489,12 +534,19 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
           rowSpan: (a.rowspan || 1) > 1 ? a.rowspan : undefined,
           shading: bgHex ? { type: ShadingType.CLEAR, fill: bgHex, color: "auto" } : undefined,
           verticalAlign: a.vAlign === "middle" || a.vAlign === "center" ? VerticalAlign.CENTER : a.vAlign === "bottom" ? VerticalAlign.BOTTOM : undefined,
-          borders: { top: border, bottom: border, left: border, right: border },
+          borders: a.borders ? { top: cssB(a.borders.top), bottom: cssB(a.borders.bottom), left: cssB(a.borders.left), right: cssB(a.borders.right) } : { top: border, bottom: border, left: border, right: border },
+          ...(a.padding
+            ? (() => {
+                const pv = String(a.padding).split(/\s+/).map((x) => Math.round(parseFloat(x) * 15) || 0);
+                const [t, r2, b2, l] = [pv[0] ?? 0, pv[1] ?? pv[0] ?? 0, pv[2] ?? pv[0] ?? 0, pv[3] ?? pv[1] ?? pv[0] ?? 0];
+                return { margins: { top: t, bottom: b2, left: l, right: r2 } };
+              })()
+            : {}),
         } as any)
       );
     }
     const isHeaderRow = r === 0 && (rowsJ[r].content || []).length > 0 && (rowsJ[r].content || []).every((c) => c.type === "tableHeader");
-    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}) }));
+    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}), ...(rowsJ[r].attrs?.height ? { height: { value: Math.round(Number(rowsJ[r].attrs!.height) * 15), rule: HeightRule.ATLEAST } } : {}) }));
   }
   return new Table({
     rows: trs,
@@ -654,7 +706,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
   const dims = pageDims(page);
   const textWidthTw = cmToTwip(dims.w - page.margins.left - page.margins.right);
 
-  const ctx: Ctx = { input, numbering: [], textWidthTw, raster: new Map(), commentIds: new Map(), pendingPageBreak: false, seq: 0 };
+  const ctx: Ctx = { input, numbering: [], textWidthTw, raster: new Map(), commentIds: new Map(), pendingPageBreak: false, seq: 0, footnotes: {}, fnSeq: 0 };
 
   // şekilleri önceden rasterize et
   if (opts.rasterizeShape) {
@@ -732,10 +784,11 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
     title: input.title.replace(/\.[^.]+$/, ""),
     description: "AkıllıWord ile hazırlandı",
     comments: comments as any,
+    footnotes: Object.keys(ctx.footnotes).length ? (ctx.footnotes as any) : undefined,
     numbering: ctx.numbering.length ? { config: ctx.numbering } : undefined,
     styles: {
       default: {
-        document: { run: { font, size: Math.round(base * 2) }, paragraph: { spacing: { line: 276, after: 120 } } },
+        document: { run: { font, size: Math.round(base * 2) }, paragraph: { spacing: { line: 276, after: 0 } } },
         heading1: { run: { font, size: headSize(1.5), bold: true, color: "000000" }, paragraph: { spacing: { before: 240, after: 120 } } },
         heading2: { run: { font, size: headSize(1.25), bold: true, color: "000000" }, paragraph: { spacing: { before: 200, after: 100 } } },
         heading3: { run: { font, size: headSize(1.1), bold: true, color: "000000" }, paragraph: { spacing: { before: 160, after: 80 } } },

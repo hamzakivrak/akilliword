@@ -278,3 +278,15 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 /* sayfa geometrisi (EditorPane değişkenleri) */
 .aw-editor .ProseMirror { padding: var(--pt) var(--pr) var(--pb) var(--pl); width: var(--pw); min-height: var(--ph); box-sizing: border-box; font-family: var(--bf); font-size: var(--bs); line-height: 1.15; }
 .aw-sheet .aw-region-wrap { pointer-events: none; }
+
+/* dipnot ve içindekiler */
+.ProseMirror { counter-reset: awfn; }
+.aw-fn { counter-increment: awfn; font-size: .7em; vertical-align: super; line-height: 0; color: #0b57d0; cursor: pointer; padding: 0 1px; }
+.aw-fn::after { content: counter(awfn); }
+.aw-toc { margin: 0 0 .6em; padding: 4px 0; user-select: none; }
+.aw-toc-title { font-weight: 700; text-align: center; margin-bottom: .4em; font-size: 1.1em; }
+.aw-toc-empty { color: #888; font-style: italic; font-size: .9em; }
+.aw-toc-row { display: flex; align-items: baseline; gap: 4px; cursor: pointer; line-height: 1.5; }
+.aw-toc-row:hover .t { text-decoration: underline; }
+.aw-toc-row .d { flex: 1; border-bottom: 1px dotted #666; transform: translateY(-3px); min-width: 12px; }
+.aw-toc-row .p { min-width: 1.5em; text-align: right; }

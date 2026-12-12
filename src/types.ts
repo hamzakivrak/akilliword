@@ -98,6 +98,7 @@ export interface SmartVariable {
   key: string; // "/adres", "@tel", "imza" ...
   text: string;
   json?: JNode[]; // biçimli içerik
+  source?: string; // tablodan yüklendiyse kaynak adı
 }
 
 export interface TextStylePreset {

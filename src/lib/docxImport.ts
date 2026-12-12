@@ -27,6 +27,7 @@ interface NumDef {
 }
 
 const EMU_PER_PX = 9525;
+const PAGE_DIMS_CM: Record<string, [number, number]> = { A4: [21, 29.7], A3: [29.7, 42], A5: [14.8, 21], Letter: [21.59, 27.94], Legal: [21.59, 35.56] };
 
 const W = (n: XNode | undefined, a: string) => attr(n, "w:" + a);
 
@@ -95,8 +96,11 @@ class Importer {
   media = new Map<string, string>();
   numbering: Record<string, NumDef> = {};
   abstract: Record<string, NumDef> = {};
-  styles: Record<string, { name?: string; based?: string; pPr?: XNode; rPr?: XNode; isHeading?: number }> = {};
+  styles: Record<string, { name?: string; type?: string; based?: string; pPr?: XNode; rPr?: XNode; tblPr?: XNode; isHeading?: number }> = {};
   defaultsR?: XNode;
+  defaultsP?: XNode;
+  cellPPr: XNode[] = [];
+  counters: Record<string, number[]> = {};
   commentsXml: Record<string, { author: string; date: string; text: string }> = {};
   footnotes: Record<string, string> = {};
   baseFont?: string;
@@ -132,6 +136,7 @@ class Importer {
       const root = parseXml(stylesXml);
       const dd = kid(root, "w:docDefaults");
       this.defaultsR = path(dd, "w:rPrDefault/w:rPr");
+      this.defaultsP = path(dd, "w:pPrDefault/w:pPr");
       for (const s of kids(root, "w:style")) {
         const id = W(s, "styleId");
         if (!id) continue;
@@ -140,7 +145,7 @@ class Importer {
         const m = (name || "").match(/^(?:heading|başlık)\s*(\d)$/i);
         if (m) isHeading = parseInt(m[1], 10);
         if (/^title$|^başlık$/i.test(name || "")) isHeading = 1;
-        this.styles[id] = { name, based: W(kid(s, "w:basedOn"), "val"), pPr: kid(s, "w:pPr"), rPr: kid(s, "w:rPr"), isHeading };
+        this.styles[id] = { name, type: W(s, "type"), based: W(kid(s, "w:basedOn"), "val"), pPr: kid(s, "w:pPr"), rPr: kid(s, "w:rPr"), tblPr: kid(s, "w:tblPr"), isHeading };
       }
       const fontNode = kid(this.defaultsR, "w:rFonts");
       this.baseFont = W(fontNode, "ascii") || W(fontNode, "hAnsi");
@@ -307,7 +312,9 @@ class Importer {
     const pPr = kid(p, "w:pPr");
     const styleId = W(kid(pPr, "w:pStyle"), "val");
     const chain = this.styleChain(styleId);
-    const allP = [...chain.pPr, ...(pPr ? [pPr] : [])];
+    const allP = [...(this.defaultsP ? [this.defaultsP] : []), ...this.cellPPr, ...chain.pPr, ...(pPr ? [pPr] : [])];
+    let before: number | undefined;
+    let after: number | undefined;
 
     let align: string | undefined;
     let ilvl = 0;
@@ -454,12 +461,16 @@ class Importer {
     const clean = content.filter((c) => c.type !== "__pageBreak");
     const attrs: Record<string, any> = {};
     if (align) attrs.textAlign = align;
-    if (line && Math.abs(line - 1.15) > 0.001 && Math.abs(line - 1) > 0.001) attrs.lineHeight = String(Math.round(line * 100) / 100);
-    else if (line === 1) attrs.lineHeight = "1";
+    {
+      const ln = line ?? 1;
+      attrs.lineHeight = ln > 0 ? String(Math.round(ln * 100) / 100) : `${Math.round(-ln * 10) / 10}pt`;
+      if (after) attrs.spaceAfter = Math.round(after * 10) / 10;
+      if (before) attrs.spaceBefore = Math.round(before * 10) / 10;
+    }
     const level = chain.heading || (outline !== undefined && outline < 6 ? outline + 1 : undefined);
     let node: JNode;
     if (level) {
-      node = { type: "heading", attrs: { level: Math.min(6, level), ...(align ? { textAlign: align } : {}) }, content: clean };
+      node = { type: "heading", attrs: { level: Math.min(6, level), ...(align ? { textAlign: align } : {}), lineHeight: attrs.lineHeight, spaceAfter: after ? Math.round(after * 10) / 10 : 0, spaceBefore: before ? Math.round(before * 10) / 10 : 0 }, content: clean };
     } else {
       if (!numId) {
         if (hanging > 0) attrs.indent = String(Math.max(0, Math.round(((indentLeft - hanging) / 567) * 100) / 100));
@@ -508,21 +519,95 @@ class Importer {
   }
 
   // ---- tablo ----
+  borderCss(n: XNode | undefined): string | undefined {
+    if (!n) return undefined;
+    const v = W(n, "val");
+    if (!v) return undefined;
+    if (v === "none" || v === "nil") return "none";
+    const sz = parseInt(W(n, "sz") || "4", 10);
+    const px = Math.max(1, Math.round((sz / 6) * 10) / 10);
+    const col = W(n, "color");
+    const color = col && col !== "auto" ? "#" + col : "#000000";
+    const style = v === "double" ? "double" : v === "dashed" || v === "dashSmallGap" ? "dashed" : v === "dotted" ? "dotted" : "solid";
+    return `${style === "double" ? Math.max(3, px) : px}px ${style} ${color}`;
+  }
+
+  tableStyleBorders(styleId?: string): Record<string, string | undefined> {
+    const chain: XNode[] = [];
+    let cur = styleId;
+    let guard = 0;
+    while (cur && this.styles[cur] && guard++ < 12) {
+      const tp = this.styles[cur].tblPr;
+      if (tp) chain.unshift(tp);
+      cur = this.styles[cur].based;
+    }
+    const out: Record<string, string | undefined> = {};
+    for (const tp of chain) {
+      const tb = kid(tp, "w:tblBorders");
+      for (const k of ["top", "left", "bottom", "right", "insideH", "insideV"]) {
+        const alt = k === "left" ? "start" : k === "right" ? "end" : k;
+        const v = this.borderCss(kid(tb, "w:" + k) || kid(tb, "w:" + alt));
+        if (v !== undefined) out[k] = v;
+      }
+    }
+    return out;
+  }
+
   async tbl(t: XNode, rels: Rels, base: string): Promise<JNode> {
     const grid = kids(kid(t, "w:tblGrid"), "w:gridCol").map((g) => parseInt(W(g, "w") || "0", 10) / 15);
     const rows: JNode[] = [];
     const rowNodes = kids(t, "w:tr");
-    // dikey birleştirme için hangi hücre hangisini sürdürüyor
-    const spans: { rowIdx: number; colIdx: number; cell: JNode }[] = [];
     const active: Record<number, JNode> = {};
-    const tblBorders = path(t, "w:tblPr/w:tblBorders");
-    const noBorders = tblBorders && ["top", "left", "bottom", "right", "insideH", "insideV"].every((k) => ["none", "nil"].includes(W(kid(tblBorders, "w:" + k), "val") || ""));
+    const tblPr = kid(t, "w:tblPr");
+    const styleId = W(kid(tblPr, "w:tblStyle"), "val");
+    const tb: Record<string, string | undefined> = this.tableStyleBorders(styleId);
+    const own = kid(tblPr, "w:tblBorders");
+    for (const k of ["top", "left", "bottom", "right", "insideH", "insideV"]) {
+      const alt = k === "left" ? "start" : k === "right" ? "end" : k;
+      const v = this.borderCss(kid(own, "w:" + k) || kid(own, "w:" + alt));
+      if (v !== undefined) tb[k] = v;
+    }
+    // hücre iç boşlukları (Word varsayılanı: sol/sağ 0,19 cm, üst/alt 0)
+    const mar: Record<string, number> = { top: 0, bottom: 0, left: 108, right: 108 };
+    const readMar = (m: XNode | undefined) => {
+      for (const k of ["top", "bottom", "left", "right", "start", "end"]) {
+        const n = kid(m, "w:" + k);
+        const v = n ? parseInt(W(n, "w") || "", 10) : NaN;
+        if (Number.isFinite(v)) mar[k === "start" ? "left" : k === "end" ? "right" : k] = v;
+      }
+    };
+    const styleMar = (() => {
+      let cur = styleId, g = 0, found: XNode | undefined;
+      while (cur && this.styles[cur] && g++ < 12) {
+        const m = kid(this.styles[cur].tblPr, "w:tblCellMar");
+        if (m) { found = m; break; }
+        cur = this.styles[cur].based;
+      }
+      return found;
+    })();
+    readMar(styleMar);
+    readMar(kid(tblPr, "w:tblCellMar"));
+    const stylePPr: XNode[] = [];
+    {
+      let cur = styleId, g = 0;
+      while (cur && this.styles[cur] && g++ < 12) {
+        if (this.styles[cur].pPr) stylePPr.unshift(this.styles[cur].pPr!);
+        cur = this.styles[cur].based;
+      }
+    }
+    const prevPPr = this.cellPPr;
+    this.cellPPr = stylePPr;
+    const ncols = grid.length || Math.max(1, ...rowNodes.map((r) => kids(r, "w:tc").length));
+    const nrows = rowNodes.length;
 
-    for (const tr of rowNodes) {
+    for (let ri = 0; ri < rowNodes.length; ri++) {
+      const tr = rowNodes[ri];
       const cells: JNode[] = [];
       let col = 0;
       const hdrNode = path(tr, "w:trPr/w:tblHeader");
       const isHeaderRow = !!hdrNode && isOn(hdrNode);
+      const trH = path(tr, "w:trPr/w:trHeight");
+      const rowH = trH ? Math.round(parseInt(W(trH, "val") || "0", 10) / 15) : 0;
       for (const tc of kids(tr, "w:tc")) {
         const tcPr = kid(tc, "w:tcPr");
         const span = parseInt(W(kid(tcPr, "w:gridSpan"), "val") || "1", 10);
@@ -537,7 +622,30 @@ class Importer {
         if (shd && shd !== "auto") attrs.background = "#" + shd;
         const va = W(kid(tcPr, "w:vAlign"), "val");
         if (va) attrs.vAlign = va === "center" ? "middle" : va;
-        if (noBorders) attrs.borderWidth = 0;
+        // kenarlıklar: tablo/stil kenarlığı + hücreye özel geçersiz kılma
+        const bd: Record<string, string> = {
+          top: (ri === 0 ? tb.top : tb.insideH) ?? "none",
+          bottom: (ri === nrows - 1 ? tb.bottom : tb.insideH) ?? "none",
+          left: (col === 0 ? tb.left : tb.insideV) ?? "none",
+          right: (col + span >= ncols ? tb.right : tb.insideV) ?? "none",
+        };
+        const tcb = kid(tcPr, "w:tcBorders");
+        for (const k of ["top", "bottom", "left", "right"]) {
+          const alt = k === "left" ? "start" : k === "right" ? "end" : k;
+          const v = this.borderCss(kid(tcb, "w:" + k) || kid(tcb, "w:" + alt));
+          if (v !== undefined) bd[k] = v;
+        }
+        attrs.borders = bd;
+        // iç boşluk
+        const cm: Record<string, number> = { ...mar };
+        const tcMar = kid(tcPr, "w:tcMar");
+        for (const k of ["top", "bottom", "left", "right", "start", "end"]) {
+          const n = kid(tcMar, "w:" + k);
+          const v = n ? parseInt(W(n, "w") || "", 10) : NaN;
+          if (Number.isFinite(v)) cm[k === "start" ? "left" : k === "end" ? "right" : k] = v;
+        }
+        const f = (v: number) => Math.round((v / 15) * 10) / 10;
+        attrs.padding = `${f(cm.top)}px ${f(cm.right)}px ${f(cm.bottom)}px ${f(cm.left)}px`;
         const content = await this.blocks(tc, rels, base);
         const cellNode: JNode = { type: isHeaderRow ? "tableHeader" : "tableCell", attrs, content: content.length ? content : [{ type: "paragraph" }] };
         if (vm && (vmVal === undefined || vmVal === "continue")) {
@@ -555,9 +663,9 @@ class Importer {
         cells.push(cellNode);
         col += span;
       }
-      rows.push({ type: "tableRow", content: cells });
+      rows.push({ type: "tableRow", ...(rowH > 8 ? { attrs: { height: rowH } } : {}), content: cells });
     }
-    void spans;
+    this.cellPPr = prevPPr;
     return { type: "table", content: rows };
   }
 
@@ -593,8 +701,13 @@ class Importer {
           const isBullet = lvl?.fmt === "bullet";
           const style = listStyleFor(lvl, def?.levels);
           const mkItem = (): JNode => ({ type: "listItem", content: [node] });
+          // Word'deki gibi numaralandırma sayaçları: araya paragraf girse de aynı numId devam eder
+          const cnt = (this.counters[r.num.numId] ||= []);
+          cnt[r.num.ilvl] = cnt[r.num.ilvl] === undefined ? (lvl?.start ?? 1) : cnt[r.num.ilvl] + 1;
+          for (let l = r.num.ilvl + 1; l < 10; l++) cnt[l] = undefined as any;
+          const itemNo = cnt[r.num.ilvl];
           if (!cur || cur.numId !== r.num.numId) {
-            const root: JNode = { type: isBullet ? "bulletList" : "orderedList", attrs: { listStyle: style, ...(isBullet ? {} : { start: lvl?.start && lvl.start !== 1 ? lvl.start : 1 }) }, content: [] };
+            const root: JNode = { type: isBullet ? "bulletList" : "orderedList", attrs: { listStyle: style, ...(isBullet ? {} : { start: itemNo }) }, content: [] };
             cur = { numId: r.num.numId, root, stack: [{ list: root, level: r.num.ilvl }] };
             out.push(root);
             // başlangıç seviyesi 0'dan büyükse üstüne boş katman gerekmez; düz ekle
@@ -607,7 +720,7 @@ class Importer {
             if (r.num.ilvl > top.level) {
               const parentItem = top.list.content![top.list.content!.length - 1];
               const lv2 = def?.levels[r.num.ilvl];
-              const sub: JNode = { type: lv2?.fmt === "bullet" ? "bulletList" : "orderedList", attrs: { listStyle: listStyleFor(lv2, def?.levels), ...(lv2?.fmt === "bullet" ? {} : { start: lv2?.start && lv2.start !== 1 ? lv2.start : 1 }) }, content: [] };
+              const sub: JNode = { type: lv2?.fmt === "bullet" ? "bulletList" : "orderedList", attrs: { listStyle: listStyleFor(lv2, def?.levels), ...(lv2?.fmt === "bullet" ? {} : { start: itemNo }) }, content: [] };
               parentItem.content!.push(sub);
               st.push({ list: sub, level: r.num.ilvl });
               sub.content!.push(mkItem());
@@ -644,34 +757,55 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
   return (async () => {
     const r = emptyRegion();
     if (!root) return r;
-    const paras = kids(root, "w:p");
-    const textParas: string[] = [];
-    for (const p of paras) {
-      // görsel mi?
-      const drawing = (function findD(n: XNode): XNode | undefined {
-        if (n.name === "w:drawing") return n;
-        for (const c of kids(n)) {
-          const f = findD(c);
-          if (f) return f;
-        }
-        return undefined;
-      })(p);
-      if (drawing && !r.image) {
-        const img = await importer.drawing(drawing, rels, base);
-        if (img?.attrs?.src) {
-          r.image = img.attrs.src;
-          r.imageWidth = img.attrs.width || 120;
-          const jc = W(path(p, "w:pPr/w:jc"), "val");
-          r.imageAlign = jc === "center" ? "center" : jc === "right" ? "right" : "left";
+
+    const find = (n: XNode, pred: (x: XNode) => boolean): XNode | undefined => {
+      if (pred(n)) return n;
+      if (n.name === "mc:Fallback") return undefined;
+      for (const c of kids(n)) {
+        const f = find(c, pred);
+        if (f) return f;
+      }
+      return undefined;
+    };
+    const flatten = (n: XNode, out: XNode[], tables: XNode[]) => {
+      for (const c of kids(n)) {
+        if (c.name === "w:p") out.push(c);
+        else if (c.name === "w:tbl") tables.push(c);
+        else if (c.name === "w:sdt" || c.name === "w:sdtContent") flatten(c, out, tables);
+      }
+    };
+    const paraImage = async (p: XNode): Promise<{ src: string; width: number } | undefined> => {
+      const d = find(p, (x) => x.name === "w:drawing");
+      if (d) {
+        const img = await importer.drawing(d, rels, base);
+        if (img?.attrs?.src) return { src: img.attrs.src, width: img.attrs.width || 120 };
+      }
+      const vi = find(p, (x) => x.name === "v:imagedata");
+      if (vi) {
+        const rid = attr(vi, "r:id") || attr(vi, "r:pict");
+        const src = rid ? await importer.loadImage(rid, rels, base) : undefined;
+        if (src) {
+          const shape = find(p, (x) => x.name === "v:shape" || x.name === "v:rect");
+          const st = attr(shape, "style") || "";
+          const m = st.match(/width:\s*([\d.]+)(pt|px|in|cm)?/);
+          let w = 120;
+          if (m) {
+            const v = parseFloat(m[1]);
+            w = Math.round(m[2] === "px" ? v : m[2] === "in" ? v * 96 : m[2] === "cm" ? v * 37.8 : v * 1.333);
+          }
+          return { src, width: w };
         }
       }
-      // metin; PAGE/NUMPAGES alanlarını simgelere çevir
+      return undefined;
+    };
+    const paraText = (p: XNode): string => {
       let txt = "";
       const walk = (n: XNode) => {
         for (const c of kids(n)) {
-          if (c.name === "w:pPr" || c.name === "w:rPr") continue; // sekme durağı tanımları metin değildir
+          if (c.name === "w:pPr" || c.name === "w:rPr" || c.name === "mc:Fallback") continue;
           if (c.name === "w:t") txt += textOf(c);
           else if (c.name === "w:tab") txt += "\t";
+          else if (c.name === "w:br" || c.name === "w:cr") txt += "\n";
           else if (c.name === "w:instrText") {
             const ins = textOf(c).trim().toUpperCase();
             if (ins.startsWith("PAGE")) txt += "{sayfa}";
@@ -684,6 +818,23 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
         }
       };
       walk(p);
+      return txt;
+    };
+
+    const paras: XNode[] = [];
+    const tables: XNode[] = [];
+    flatten(root, paras, tables);
+
+    const textParas: string[] = [];
+    for (const p of paras) {
+      const img = await paraImage(p);
+      if (img && !r.image) {
+        r.image = img.src;
+        r.imageWidth = img.width;
+        const jc = W(path(p, "w:pPr/w:jc"), "val");
+        r.imageAlign = jc === "center" ? "center" : jc === "right" || jc === "end" ? "right" : "left";
+      }
+      const txt = paraText(p);
       if (txt.trim()) textParas.push(txt);
     }
     if (textParas.length) {
@@ -691,7 +842,6 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
       const parts = first.split("\t");
       if (textParas.length === 1 && parts.length > 1) {
         if (parts.length === 2) {
-          // Word'de tek sekme, paragrafın (ve stilinin) ilk sekme durağına gider: genelde ortalı, yoksa sağa.
           const firstPara = paras.find((p) => textOf(p).trim() || kids(p).length);
           const styleId = W(kid(kid(firstPara, "w:pPr"), "w:pStyle"), "val");
           const chain = importer.styleChain(styleId);
@@ -707,6 +857,50 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
         const col = jc === "center" ? "center" : jc === "right" ? "right" : "left";
         r[col] = textParas.join("\n").replace(/\t/g, "  ");
       }
+    }
+
+    // tablo içine yerleştirilmiş antet / logo (çok yaygın): sütunlar sol-orta-sağ olur
+    for (const t of tables) {
+      const rowsT = kids(t, "w:tr");
+      if (!rowsT.length) continue;
+      const colsT: { texts: string[]; img?: { src: string; width: number } }[] = [];
+      for (const tr of rowsT) {
+        kids(tr, "w:tc").forEach((tc, ci) => {
+          colsT[ci] ||= { texts: [] };
+          const cp: XNode[] = [];
+          const nested: XNode[] = [];
+          flatten(tc, cp, nested);
+          cp.forEach((p) => {
+            const tx = paraText(p).replace(/\t/g, " ").trim();
+            if (tx) colsT[ci].texts.push(tx);
+          });
+        });
+      }
+      // resimler (asenkron) — ilk satır hücrelerinde ara
+      const imgs: ({ src: string; width: number } | undefined)[] = [];
+      for (const tc of kids(rowsT[0], "w:tc")) {
+        let found: { src: string; width: number } | undefined;
+        const cp: XNode[] = [];
+        flatten(tc, cp, []);
+        for (const p of cp) {
+          found = await paraImage(p);
+          if (found) break;
+        }
+        imgs.push(found);
+      }
+      const n = colsT.length;
+      const pos = (i: number): "left" | "center" | "right" => (n === 1 ? "left" : n === 2 ? (i === 0 ? "left" : "right") : i === 0 ? "left" : i === n - 1 ? "right" : "center");
+      colsT.forEach((c, i) => {
+        const where = pos(i);
+        const text = c.texts.join("\n");
+        if (text) r[where] = r[where] ? r[where] + "\n" + text : text;
+        const im = imgs[i];
+        if (im && !r.image) {
+          r.image = im.src;
+          r.imageWidth = im.width;
+          r.imageAlign = where;
+        }
+      });
     }
     return r;
   })();
@@ -832,6 +1026,25 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
   };
   content.forEach(walk);
   void commentIds;
+
+  // metin alanından taşan tabloları oranlayarak sığdır
+  {
+    const dims = PAGE_DIMS_CM[page.size] || [21, 29.7];
+    const wcm = page.orientation === "landscape" ? dims[1] : dims[0];
+    const textPx = (wcm - page.margins.left - page.margins.right) * 37.795;
+    const fixT = (n: JNode) => {
+      if (n.type === "table") {
+        const first = n.content?.[0];
+        const total = (first?.content || []).reduce((sum, c) => sum + ((c.attrs?.colwidth as number[] | undefined) || [0]).reduce((a, b) => a + (b || 0), 0), 0);
+        if (total > textPx * 1.03 && textPx > 100) {
+          const k = textPx / total;
+          for (const row of n.content || []) for (const c of row.content || []) if (c.attrs?.colwidth) c.attrs.colwidth = (c.attrs.colwidth as number[]).map((w) => Math.round(w * k));
+        }
+      }
+      (n.content || []).forEach(fixT);
+    };
+    content.forEach(fixT);
+  }
 
   const docNode: JNode = { type: "doc", content: content.length ? content : [{ type: "paragraph" }] };
   (docNode as any).__comments = imp.commentsXml;
