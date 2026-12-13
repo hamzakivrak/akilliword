@@ -48,9 +48,9 @@ export async function pickFiles(): Promise<OpenedFile[]> {
         out.push({ name: baseName(p as string), data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, path: p as string });
       }
       return out;
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      return [];
+      throw new Error("Dosya seçici/okuma hatası: " + (e?.message || e));
     }
   }
   const w = window as any;

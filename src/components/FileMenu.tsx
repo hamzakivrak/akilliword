@@ -4,7 +4,8 @@ import { SAVE_TYPES } from "../lib/fileio";
 
 export default function FileMenu({ x, close, recent }: { x: Ctx; close: () => void; recent?: React.ReactNode }) {
   const [s, setS] = useState("open");
-  const go = (id: string) => { close(); setTimeout(() => x.act(id), 30); };
+  // kullanıcı hareketi (tıklama) içinde hemen çalıştır: dosya seçici etkinleştirme ister
+  const go = (id: string) => { try { x.act(id); } finally { close(); } };
   const Big = ({ t, d, id }: { t: string; d: string; id: string }) => <button onClick={() => go(id)}><b>{t}</b><span>{d}</span></button>;
   const side = [["open", "Yeni / Aç"], ["save", "Kaydet"], ["print", "Yazdır"], ["props", "Belge özellikleri"], ["settings", "Ayarlar"], ["help", "Yardım"]];
   return (

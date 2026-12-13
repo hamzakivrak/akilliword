@@ -9,6 +9,8 @@ import {
   ExternalHyperlink,
   FootnoteReferenceRun,
   TextDirection,
+  PageBorderDisplay,
+  PageBorderOffsetFrom,
   LeaderType,
   Footer,
   Header,
@@ -566,7 +568,7 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
       );
     }
     const isHeaderRow = r === 0 && (rowsJ[r].content || []).length > 0 && (rowsJ[r].content || []).every((c) => c.type === "tableHeader");
-    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}), ...(rowsJ[r].attrs?.height ? { height: { value: Math.round(Number(rowsJ[r].attrs!.height) * 15), rule: HeightRule.ATLEAST } } : {}) }));
+    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}), ...(rowsJ[r].attrs?.height ? { height: { value: Math.round(Number(rowsJ[r].attrs!.height) * 15), rule: rowsJ[r].attrs?.exact ? HeightRule.EXACT : HeightRule.ATLEAST } } : {}) }));
   }
   return new Table({
     rows: trs,
@@ -835,6 +837,18 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
         properties: {
           titlePage,
           page: {
+            ...(page.border
+              ? {
+                  borders: (() => {
+                    const b = page.border!;
+                    const side = { style: b.style === "double" ? BorderStyle.DOUBLE : b.style === "dashed" ? BorderStyle.DASHED : b.style === "dotted" ? BorderStyle.DOTTED : b.style === "thick" ? BorderStyle.THICK : BorderStyle.SINGLE, size: Math.max(2, Math.round((b.widthPx * 72 / 96) * 8)), color: cssColorToHex(b.color) || "000000", space: Math.round(b.spacePt) };
+                    return {
+                      pageBorders: { display: b.display === "firstPage" ? PageBorderDisplay.FIRST_PAGE : b.display === "notFirst" ? PageBorderDisplay.NOT_FIRST_PAGE : PageBorderDisplay.ALL_PAGES, offsetFrom: b.offsetFrom === "text" ? PageBorderOffsetFrom.TEXT : PageBorderOffsetFrom.PAGE },
+                      pageBorderTop: side, pageBorderBottom: side, pageBorderLeft: side, pageBorderRight: side,
+                    };
+                  })(),
+                }
+              : {}),
             size: { width: cmToTwip(page.orientation === "landscape" ? dims.h : dims.w), height: cmToTwip(page.orientation === "landscape" ? dims.w : dims.h), orientation: page.orientation === "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
             margin: {
               top: cmToTwip(page.margins.top),

@@ -48,6 +48,16 @@ export interface PageSettings {
   firstHeader: Region; // antet (ilk sayfa)
   numbering: PageNumbering;
   pageColor: string;
+  border?: PageBorder; // sayfa kenarlığı (Word: Sayfa Kenarlıkları)
+}
+
+export interface PageBorder {
+  style: "single" | "double" | "dashed" | "dotted" | "thick";
+  widthPx: number;
+  color: string;
+  spacePt: number;
+  offsetFrom: "page" | "text";
+  display: "all" | "firstPage" | "notFirst";
 }
 
 export interface ReviewReply {

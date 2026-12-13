@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
+import InlineRegion from "./InlineRegion";
 import { regionBlocksHtml } from "../editor/regionHtml";
 import type { DocTab, PageSettings, Region, SmartVariable } from "../types";
 import type { FullConfig } from "../lib/config";
@@ -320,6 +321,7 @@ export default function EditorPane(props: PaneProps) {
   const numCol: "left" | "center" | "right" = pos.endsWith("left") ? "left" : pos.endsWith("right") ? "right" : "center";
   const numInHeader = pos.startsWith("header");
 
+  const [editing, setEditing] = useState<{ kind: "header" | "first" | "footer"; sheet: number } | null>(null);
   const sheets = useMemo(() => {
     const out: React.ReactNode[] = [];
     for (let i = 0; i < pages; i++) {
@@ -331,18 +333,37 @@ export default function EditorPane(props: PaneProps) {
       const fk = i < 2 ? "f" + i : "fx";
       out.push(
         <div key={i} className="aw-sheet" style={{ top: i * stride, width: W, height: H, background: page.pageColor }}>
+          {page.border && (page.border.display === "all" || (page.border.display === "firstPage" && n === 1) || (page.border.display === "notFirst" && n > 1)) && (() => {
+            const b = page.border!;
+            const sp = (b.spacePt * 96) / 72;
+            const st = b.style === "thick" ? "solid" : b.style;
+            const inset = b.offsetFrom === "text" ? { top: mT - sp - b.widthPx, bottom: mB - sp - b.widthPx, left: mL - sp - b.widthPx, right: mR - sp - b.widthPx } : { top: sp, bottom: sp, left: sp, right: sp };
+            return <div style={{ position: "absolute", ...inset, border: `${Math.max(b.widthPx, st === "double" ? 3 : 1)}px ${st} ${b.color}`, pointerEvents: "none" }} />;
+          })()}
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, top: cmToPx(page.headerDistance) }}>
-            <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => props.onRegion(first ? "first" : "header")} />
+            {editing && editing.sheet === i && editing.kind === (first ? "first" : "header") ? (
+              <InlineRegion region={hdr} kind={editing.kind} showFirstToggle diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[hk] = el)}
+                onSave={(r, d) => { props.onPage(tab.id, { [first ? "firstHeader" : "header"]: r, differentFirstPage: d } as any); setEditing(null); }}
+                onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion(first ? "first" : "header"); }} />
+            ) : (
+            <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => setEditing({ kind: first ? "first" : "header", sheet: i })} />
+            )}
           </div>
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
-            <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => props.onRegion("footer")} />
+            {editing && editing.sheet === i && editing.kind === "footer" ? (
+              <InlineRegion region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
+                onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
+                onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion("footer"); }} />
+            ) : (
+            <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => setEditing({ kind: "footer", sheet: i })} />
+            )}
           </div>
         </div>
       );
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pages, page, W, H, mL, mR, titleNoExt, total]);
+  }, [pages, page, W, H, mL, mR, titleNoExt, total, editing]);
 
   const fontStyle = {
     "--pt": mT + "px",

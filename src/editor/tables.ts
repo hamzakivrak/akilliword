@@ -99,6 +99,7 @@ export const AwTableRow = TableRow.extend({
         },
         renderHTML: (a: any) => (a.height ? { "data-h": a.height, style: `height:${a.height}px` } : {}),
       },
+      exact: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-hexact") ? true : null), renderHTML: (a: any) => (a.exact ? { "data-hexact": "1" } : {}) },
     };
   },
 });

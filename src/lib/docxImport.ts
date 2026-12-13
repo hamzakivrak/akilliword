@@ -370,8 +370,9 @@ class Importer {
     const content: JNode[] = [];
     let lastPageBreak = false;
     // Başlık paragraflarında stilin kalın/punto değerleri düğümün kendisinden gelir; run'lara işaret olarak yazılmaz.
-    const isHeadingPara = !!(chain.heading || (outline !== undefined && outline < 6));
-    const base0 = [...(isHeadingPara ? [] : [...this.cellRPr, ...chain.rPr]), ...(kid(pPr, "w:rPr") && !isHeadingPara ? [kid(pPr, "w:rPr")!] : [])];
+    const isHeadingPara = !!((chain.heading && chain.heading <= 3) || (outline !== undefined && outline <= 2));
+    // not: paragraf işareti biçimi (pPr/rPr) metne uygulanmaz
+    const base0 = [...(isHeadingPara ? [] : [...this.cellRPr, ...chain.rPr])];
 
     const pushText = (text: string, rPrs: XNode[], link?: string, track?: { kind: "ins" | "del"; author: string; date: string }) => {
       if (!text) return;
@@ -493,7 +494,7 @@ class Importer {
       if (after) attrs.spaceAfter = Math.round(after * 10) / 10;
       if (before) attrs.spaceBefore = Math.round(before * 10) / 10;
     }
-    const level = chain.heading || (outline !== undefined && outline < 6 ? outline + 1 : undefined);
+    const level = chain.heading && chain.heading <= 3 ? chain.heading : outline !== undefined && outline <= 2 ? outline + 1 : undefined;
     let node: JNode;
     if (level) {
       node = { type: "heading", attrs: { level: Math.min(6, level), ...(align ? { textAlign: align } : {}), lineHeight: attrs.lineHeight, spaceAfter: after ? Math.round(after * 10) / 10 : 0, spaceBefore: before ? Math.round(before * 10) / 10 : 0 }, content: clean };
@@ -656,10 +657,19 @@ class Importer {
       const tr = rowNodes[ri];
       const cells: JNode[] = [];
       let col = 0;
+      const gridBefore = parseInt(W(path(tr, "w:trPr/w:gridBefore"), "val") || "0", 10);
+      const gridAfter = parseInt(W(path(tr, "w:trPr/w:gridAfter"), "val") || "0", 10);
+      const blankCell = (span: number, from: number): JNode => ({
+        type: "tableCell",
+        attrs: { colspan: span, rowspan: 1, colwidth: Array.from({ length: span }, (_, k) => Math.round(grid[from + k] || 60)), borders: { top: "none", bottom: "none", left: "none", right: "none" } },
+        content: [{ type: "paragraph" }],
+      });
+      if (gridBefore > 0) { cells.push(blankCell(gridBefore, 0)); col += gridBefore; }
       const hdrNode = path(tr, "w:trPr/w:tblHeader");
       const isHeaderRow = !!hdrNode && isOn(hdrNode);
       const trH = path(tr, "w:trPr/w:trHeight");
       const rowH = trH ? Math.round(parseInt(W(trH, "val") || "0", 10) / 15) : 0;
+      const rowExact = !!trH && W(trH, "hRule") === "exact";
       for (const tc of kids(tr, "w:tc")) {
         const tcPr = kid(tc, "w:tcPr");
         const span = parseInt(W(kid(tcPr, "w:gridSpan"), "val") || "1", 10);
@@ -715,7 +725,8 @@ class Importer {
         cells.push(cellNode);
         col += span;
       }
-      rows.push({ type: "tableRow", ...(rowH > 8 ? { attrs: { height: rowH } } : {}), content: cells });
+      if (gridAfter > 0) cells.push(blankCell(gridAfter, col));
+      rows.push({ type: "tableRow", ...(rowH > 8 ? { attrs: { height: rowH, ...(rowExact ? { exact: true } : {}) } } : {}), content: cells });
     }
     this.cellPPr = prevPPr;
     this.cellRPr = prevRPr;
@@ -725,7 +736,7 @@ class Importer {
     if (tjc === "center") tAttrs.align = "center";
     else if (tjc === "right" || tjc === "end") tAttrs.align = "right";
     const ind = parseInt(W(kid(tblPr, "w:tblInd"), "w") || "0", 10);
-    if (ind > 30) tAttrs.indent = Math.round(ind / 15);
+    if (Math.abs(ind) > 30) tAttrs.indent = Math.round(ind / 15);
     return { type: "table", ...(Object.keys(tAttrs).length ? { attrs: tAttrs } : {}), content: rows };
   }
 
@@ -1041,6 +1052,24 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       page.footerDistance = g("footer", 708);
     }
     page.differentFirstPage = !!kid(sect, "w:titlePg");
+    {
+      const pb = kid(sect, "w:pgBorders");
+      const side = kid(pb, "w:top") || kid(pb, "w:left") || kid(pb, "w:bottom") || kid(pb, "w:right");
+      const val = W(side, "val");
+      if (pb && side && val && val !== "nil" && val !== "none") {
+        const sz = parseInt(W(side, "sz") || "4", 10);
+        const col = W(side, "color");
+        const disp = W(pb, "display");
+        page.border = {
+          style: val === "double" ? "double" : val === "dashed" || val === "dashSmallGap" ? "dashed" : val === "dotted" ? "dotted" : val === "thick" ? "thick" : "single",
+          widthPx: Math.max(1, Math.round(((sz / 8) * 96) / 72)),
+          color: col && col !== "auto" ? "#" + col : "#000000",
+          spacePt: parseInt(W(side, "space") || "24", 10),
+          offsetFrom: W(pb, "offsetFrom") === "text" ? "text" : "page",
+          display: disp === "firstPage" ? "firstPage" : disp === "notFirstPage" ? "notFirst" : "all",
+        };
+      }
+    }
     const relsDoc = imp.rels;
     const refs = kids(sect, "w:headerReference");
     const frefs = kids(sect, "w:footerReference");
@@ -1124,8 +1153,9 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       if (n.type === "table") {
         const first = n.content?.[0];
         const total = (first?.content || []).reduce((sum, c) => sum + ((c.attrs?.colwidth as number[] | undefined) || [0]).reduce((a, b) => a + (b || 0), 0), 0);
-        if (total > textPx * 1.03 && textPx > 100) {
-          const k = textPx / total;
+        const pagePx = wcm * 37.795 - 40;
+        if (total > pagePx && textPx > 100) {
+          const k = pagePx / total;
           for (const row of n.content || []) for (const c of row.content || []) if (c.attrs?.colwidth) c.attrs.colwidth = (c.attrs.colwidth as number[]).map((w) => Math.round(w * k));
         }
       }

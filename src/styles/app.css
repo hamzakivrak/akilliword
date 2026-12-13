@@ -314,3 +314,13 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-region-edit .ProseMirror { outline: none; min-height: 80px; }
 .aw-region-edit .ProseMirror p { margin: 0; }
 .aw-region-edit .ProseMirror table { margin: 0; }
+
+.aw-inline-region { position: relative; outline: 2px solid #2563eb; background: #fff; min-height: 24px; z-index: 30; }
+.aw-inline-region .ProseMirror { outline: none; min-height: 22px; }
+.aw-inline-region .ProseMirror p { margin: 0; }
+.aw-inline-region .ProseMirror table { margin: 0; }
+.aw-ir-bar { position: absolute; left: 0; top: 100%; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; background: #1f2937; color: #fff; padding: 4px 6px; border-radius: 0 0 6px 6px; font: 12px system-ui, sans-serif; min-width: 520px; z-index: 40; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.aw-ir-bar label { display: inline-flex; gap: 3px; align-items: center; }
+.aw-ir-bar input[type=number] { font-size: 12px; }
+.aw-ir-btn { background: #374151; color: #fff; border: 0; border-radius: 4px; padding: 3px 7px; cursor: pointer; font-size: 12px; }
+.aw-ir-btn.on { background: #2563eb; } .aw-ir-btn.ok { background: #16a34a; }
