@@ -73,6 +73,15 @@ function RegionEdit({ x, props, close }: DlgProps) {
     content: { type: "doc", content: region.blocks && region.blocks.length ? region.blocks : legacyToBlocks(region) } as any,
     autofocus: "end",
   });
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!ed) return;
+    const f = () => setTick((n) => n + 1);
+    ed.on("selectionUpdate", f);
+    ed.on("transaction", f);
+    return () => { ed.off("selectionUpdate", f); ed.off("transaction", f); };
+  }, [ed]);
+  const curAttr = (k: string) => Number((ed?.getAttributes("heading")[k] ?? ed?.getAttributes("paragraph")[k]) || 0);
   const widthPx = Math.round(cmToPx(pageDims(page).w - page.margins.left - page.margins.right));
   const save = () => {
     if (!ed) return;
@@ -117,6 +126,18 @@ function RegionEdit({ x, props, close }: DlgProps) {
           <Field label="Yazı (pt)" inline><NumberIn value={fs} min={6} max={40} onChange={setFs} /></Field>
         </div>
       )}
+      {ed && (
+        <div className="aw-row" style={{ flexWrap: "wrap" }}>
+          <Field label="Satır girintisi (cm)" inline><NumberIn value={curAttr("indent")} min={0} max={20} step={0.25} onChange={(v) => (ed.commands as any).setIndent(v)} /></Field>
+          <Field label="İlk satır (cm)" inline><NumberIn value={curAttr("firstLine")} min={-5} max={20} step={0.25} onChange={(v) => (ed.commands as any).setFirstLine(v)} /></Field>
+          {B("⇥ +0,5", () => (ed.commands as any).changeIndent(0.5), "Seçili satır(lar)ı 0,5 cm içeri al")}
+          {B("⇤ −0,5", () => (ed.commands as any).changeIndent(-0.5), "0,5 cm geri al")}
+          {ed.isActive("image") && (
+            <Field label="Resim genişliği (px)" inline><NumberIn value={Number(ed.getAttributes("image").width) || 100} min={16} max={1200} onChange={(v) => ed.chain().focus().updateAttributes("image", { width: v, height: null }).run()} /></Field>
+          )}
+        </div>
+      )}
+      <div className="aw-note">Her satır ayrı paragraftır: imleci satıra koyup hizayı (sola/ortala/sağa) ve girintiyi ayrı ayrı belirleyin; birden çok satırı seçip toplu da ayarlayabilirsiniz. Resme tıklayınca köşelerden boyutlanır, kenarlardan kırpılır.</div>
       <div className="aw-note">Sayfa numarası için {"{sayfa}"} / {"{toplam}"} ekleyin; docx'te gerçek alan olur. Tabloda sütun çizgisini sürükleyerek genişlik, hücrelere sağ tıklayarak kenarlık ayarlanır (ana belgedeki tablo araçları geçerlidir).</div>
       <div style={{ overflow: "auto", maxHeight: "55vh", background: "#fff", border: "1px solid var(--border,#ccc)", padding: 8 }}>
         <div className="aw-region-edit" style={{ width: widthPx, fontSize: fs + "pt", margin: "0 auto" }}>
