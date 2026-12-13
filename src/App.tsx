@@ -219,6 +219,32 @@ export default function App() {
       }
     }
   };
+  // "Birlikte aç" / çift tıklama (exe) ve PWA dosya işleyici ile gelen dosyalar
+  useEffect(() => {
+    (async () => {
+      try {
+        if (isTauri()) {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const paths = (await invoke("launch_files")) as string[];
+          const files: { name: string; data: ArrayBuffer; path?: string }[] = [];
+          for (const path of paths) {
+            const data = (await invoke("read_file_bytes", { path })) as ArrayBuffer;
+            files.push({ name: path.split(/[\\/]/).pop() || path, data, path });
+          }
+          if (files.length) await openFiles(files);
+        }
+        const lq = (window as any).launchQueue;
+        if (lq?.setConsumer) {
+          lq.setConsumer(async (params: any) => {
+            const files: any[] = [];
+            for (const h of params.files || []) { const f = await h.getFile(); files.push({ name: f.name, data: await f.arrayBuffer(), handle: h }); }
+            if (files.length) await openFiles(files);
+          });
+        }
+      } catch (e: any) { toast("Dosya açılamadı: " + (e?.message || e), 6000); }
+    })();
+    // eslint-disable-next-line
+  }, []);
   const doOpen = async () => { try { await openFiles(await pickFiles()); } catch (e: any) { toast("Açılamadı: " + (e?.message || e)); } };
 
   // ---- kaydetme ----

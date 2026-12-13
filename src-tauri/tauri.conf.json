@@ -32,6 +32,24 @@
       "icons/128x128@2x.png",
       "icons/icon.ico",
       "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "docx"
+        ],
+        "name": "Word Belgesi",
+        "description": "Word belgesi",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "md",
+          "txt"
+        ],
+        "name": "Metin Belgesi",
+        "role": "Editor"
+      }
     ]
   }
 }

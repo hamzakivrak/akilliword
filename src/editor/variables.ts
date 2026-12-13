@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { Fragment } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { SmartVariable } from "../types";
 
 /**
@@ -63,6 +64,7 @@ export const Variables = Extension.create({
       popup: { open: false, from: 0, to: 0, items: [], index: 0, left: 0, top: 0 } as PopupState,
       onPopup: null as ((p: PopupState) => void) | null,
       dismissedAt: -1,
+      highlight: false,
     };
   },
   addCommands() {
@@ -133,6 +135,29 @@ export const Variables = Extension.create({
     };
 
     return [
+      new Plugin({
+        key: new PluginKey("awVarHighlight"),
+        props: {
+          decorations(state) {
+            if (!st.highlight) return null;
+            const decos: Decoration[] = [];
+            const vars = (st.variables as SmartVariable[]).filter((v) => v.text && v.text.length >= 3 && !v.text.includes("\n"));
+            const palette = ["#fde68a", "#bfdbfe", "#bbf7d0", "#fbcfe8", "#ddd6fe", "#fed7aa", "#a5f3fc"];
+            state.doc.descendants((nd: any, pos: number) => {
+              if (nd.type.name === "tableRef") decos.push(Decoration.node(pos, pos + nd.nodeSize, { style: "background:#fde68a;outline:1px dashed #b45309", title: "Tablo atıfı: " + nd.attrs.key }));
+              if (!nd.isText) return;
+              vars.forEach((v, vi) => {
+                let i = nd.text.indexOf(v.text);
+                while (i >= 0) {
+                  decos.push(Decoration.inline(pos + i, pos + i + v.text.length, { style: `background:${palette[vi % palette.length]};border-bottom:2px solid #b45309`, title: "Değişken: " + v.key }));
+                  i = nd.text.indexOf(v.text, i + v.text.length);
+                }
+              });
+            });
+            return DecorationSet.create(state.doc, decos);
+          },
+        },
+      }),
       new Plugin({
         key,
         props: {
@@ -228,4 +253,12 @@ export function chooseFromPopup(editor: any, item: PopupItem) {
   tr.setSelection(TextSelection.create(tr.doc, p.from + frag.size));
   view.dispatch(tr);
   view.focus();
+}
+
+/** Değişken değerlerinin metindeki yerlerini renkle göster / gizle. */
+export function toggleVarHighlight(editor: any): boolean {
+  const st = editor.storage.variables;
+  st.highlight = !st.highlight;
+  editor.view.dispatch(editor.state.tr.setMeta("awVarRefresh", true));
+  return st.highlight;
 }

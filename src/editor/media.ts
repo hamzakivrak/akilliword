@@ -100,10 +100,19 @@ export const AwImage = Node.create({
       dom.contentEditable = "false";
       const img = document.createElement("img");
       img.draggable = false;
-      const handle = document.createElement("span");
-      handle.className = "aw-handle";
-      handle.title = "Boyutlandırmak için sürükleyin";
-      dom.append(img, handle);
+      dom.append(img);
+      const handles: HTMLElement[] = [];
+      const mk = (pos: string, kind: "resize" | "crop") => {
+        const h = document.createElement("span");
+        h.className = "aw-handle aw-h-" + pos + (kind === "crop" ? " aw-crop" : "");
+        h.title = kind === "resize" ? "Boyutlandırmak için sürükleyin" : "Kırpmak için içeri doğru sürükleyin";
+        h.dataset.pos = pos;
+        h.dataset.kind = kind;
+        dom.append(h);
+        handles.push(h);
+      };
+      for (const c of ["nw", "ne", "sw", "se"]) mk(c, "resize");
+      for (const c of ["n", "e", "s", "w"]) mk(c, "crop");
 
       const apply = (n: any) => {
         const a = n.attrs;
@@ -116,28 +125,90 @@ export const AwImage = Node.create({
       };
       apply(node);
 
-      handle.addEventListener("pointerdown", (e: PointerEvent) => {
-        const r = img.getBoundingClientRect();
-        const k = scaleOf(editor);
-        const w0 = r.width / k;
-        const h0 = r.height / k;
-        startResize({
-          e,
-          handle,
-          editor,
-          startW: w0,
-          startH: h0,
-          keepRatio: true,
-          apply: (w, h) => {
-            img.style.width = w + "px";
-            img.style.height = h + "px";
-          },
-          commit: (w, h) => {
+      const cropImage = (l: number, t: number, r: number, bt: number, dispW: number, dispH: number) =>
+        new Promise<void>((resolve) => {
+          const im = new Image();
+          im.onload = () => {
+            const nw = im.naturalWidth, nh = im.naturalHeight;
+            const sx = Math.round((l / dispW) * nw), sy = Math.round((t / dispH) * nh);
+            const sw = Math.max(1, Math.round(((dispW - l - r) / dispW) * nw)), sh = Math.max(1, Math.round(((dispH - t - bt) / dispH) * nh));
+            const cv = document.createElement("canvas");
+            cv.width = sw; cv.height = sh;
+            cv.getContext("2d")!.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
             const pos = getPos();
-            if (typeof pos === "number") editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, width: w, height: h }));
-          },
+            if (typeof pos === "number") {
+              const src = cv.toDataURL(current.attrs.src?.startsWith("data:image/jpeg") ? "image/jpeg" : "image/png", 0.95);
+              editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, src, width: Math.round(dispW - l - r), height: Math.round(dispH - t - bt) }));
+            }
+            resolve();
+          };
+          im.onerror = () => resolve();
+          im.src = current.attrs.src;
         });
-      });
+
+      for (const handle of handles) {
+        handle.addEventListener("pointerdown", (e: PointerEvent) => {
+          const pos = handle.dataset.pos!;
+          const rc = img.getBoundingClientRect();
+          const k = scaleOf(editor);
+          const w0 = rc.width / k;
+          const h0 = rc.height / k;
+          if (handle.dataset.kind === "resize") {
+            const sx = pos.includes("w") ? -1 : 1;
+            const sy = pos.includes("n") ? -1 : 1;
+            e.preventDefault();
+            e.stopPropagation();
+            let w = w0, h = h0;
+            try { handle.setPointerCapture(e.pointerId); } catch { /* yok say */ }
+            const x0 = e.clientX, y0 = e.clientY, ratio = h0 / Math.max(1, w0);
+            const move = (ev: PointerEvent) => {
+              const dx = ((ev.clientX - x0) / scaleOf(editor)) * sx;
+              const dy = ((ev.clientY - y0) / scaleOf(editor)) * sy;
+              // oran korunur; köşenin daha çok sürüklenen yönü esas alınır
+              w = Math.max(16, Math.round(w0 + (Math.abs(dx) >= Math.abs(dy / Math.max(ratio, 0.01)) ? dx : dy / Math.max(ratio, 0.01))));
+              h = Math.round(w * ratio);
+              img.style.width = w + "px";
+              img.style.height = h + "px";
+            };
+            const up = () => {
+              handle.removeEventListener("pointermove", move);
+              handle.removeEventListener("pointerup", up);
+              handle.removeEventListener("pointercancel", up);
+              const p2 = getPos();
+              if (typeof p2 === "number") editor.view.dispatch(editor.state.tr.setNodeMarkup(p2, undefined, { ...current.attrs, width: w, height: h }));
+            };
+            handle.addEventListener("pointermove", move);
+            handle.addEventListener("pointerup", up);
+            handle.addEventListener("pointercancel", up);
+            return;
+          }
+          // kenardan kırpma
+          e.preventDefault();
+          e.stopPropagation();
+          try { handle.setPointerCapture(e.pointerId); } catch { /* yok say */ }
+          const x0 = e.clientX, y0 = e.clientY;
+          const cr = { l: 0, t: 0, r: 0, b: 0 };
+          const move = (ev: PointerEvent) => {
+            const dx = (ev.clientX - x0) / scaleOf(editor);
+            const dy = (ev.clientY - y0) / scaleOf(editor);
+            if (pos === "w") cr.l = Math.max(0, Math.min(w0 - 16, dx));
+            if (pos === "e") cr.r = Math.max(0, Math.min(w0 - 16, -dx));
+            if (pos === "n") cr.t = Math.max(0, Math.min(h0 - 16, dy));
+            if (pos === "s") cr.b = Math.max(0, Math.min(h0 - 16, -dy));
+            img.style.clipPath = `inset(${cr.t}px ${cr.r}px ${cr.b}px ${cr.l}px)`;
+          };
+          const up = () => {
+            handle.removeEventListener("pointermove", move);
+            handle.removeEventListener("pointerup", up);
+            handle.removeEventListener("pointercancel", up);
+            img.style.clipPath = "";
+            if (cr.l || cr.t || cr.r || cr.b) cropImage(cr.l, cr.t, cr.r, cr.b, w0, h0);
+          };
+          handle.addEventListener("pointermove", move);
+          handle.addEventListener("pointerup", up);
+          handle.addEventListener("pointercancel", up);
+        });
+      }
 
       return {
         dom,
@@ -154,7 +225,7 @@ export const AwImage = Node.create({
           dom.classList.remove("selected");
         },
         stopEvent(e: Event) {
-          return e.target === handle;
+          return handles.includes(e.target as HTMLElement);
         },
         ignoreMutation() {
           return true;

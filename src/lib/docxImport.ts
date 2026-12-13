@@ -863,7 +863,7 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
     for (const t of tables) {
       const rowsT = kids(t, "w:tr");
       if (!rowsT.length) continue;
-      const colsT: { texts: string[]; img?: { src: string; width: number } }[] = [];
+      const colsT: { texts: string[]; jc?: string; img?: { src: string; width: number } }[] = [];
       for (const tr of rowsT) {
         kids(tr, "w:tc").forEach((tc, ci) => {
           colsT[ci] ||= { texts: [] };
@@ -872,7 +872,10 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
           flatten(tc, cp, nested);
           cp.forEach((p) => {
             const tx = paraText(p).replace(/\t/g, " ").trim();
-            if (tx) colsT[ci].texts.push(tx);
+            if (tx) {
+              colsT[ci].texts.push(tx);
+              colsT[ci].jc ||= W(path(p, "w:pPr/w:jc"), "val");
+            }
           });
         });
       }
@@ -891,7 +894,12 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
       const n = colsT.length;
       const pos = (i: number): "left" | "center" | "right" => (n === 1 ? "left" : n === 2 ? (i === 0 ? "left" : "right") : i === 0 ? "left" : i === n - 1 ? "right" : "center");
       colsT.forEach((c, i) => {
-        const where = pos(i);
+        let where = pos(i);
+        // hücre içi hizalama esas alınır (ör. sağ sütunda ortalı metin → ortada)
+        if (c.texts.length && i > 0) {
+          if (c.jc === "center") where = "center";
+          else if (c.jc === "right" || c.jc === "end") where = "right";
+        }
         const text = c.texts.join("\n");
         if (text) r[where] = r[where] ? r[where] + "\n" + text : text;
         const im = imgs[i];

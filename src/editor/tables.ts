@@ -119,7 +119,59 @@ export const TableLogic = Extension.create({
   },
   addProseMirrorPlugins() {
     const ext = this;
+    const rowKey = new PluginKey("awRowResize");
+    const EDGE = 4;
+    /** İmleç bir satırın alt çizgisine yakınsa o satırın DOM'unu ve doc konumunu bul. */
+    const rowAt = (view: any, ev: MouseEvent): { tr: HTMLElement; pos: number } | null => {
+      const t = ev.target as HTMLElement | null;
+      const td = t?.closest?.("td,th") as HTMLElement | null;
+      if (!td || !view.dom.contains(td)) return null;
+      const tr = td.parentElement as HTMLElement;
+      const r = tr.getBoundingClientRect();
+      if (Math.abs(ev.clientY - r.bottom) > EDGE) return null;
+      // sütun çizgisi yakalamasıyla çakışmasın: yatay kenara çok yakınsa sütun işlemi öncelikli
+      const c = td.getBoundingClientRect();
+      if (Math.abs(ev.clientX - c.left) < EDGE || Math.abs(ev.clientX - c.right) < EDGE) return null;
+      const inside = view.posAtDOM(td, 0);
+      const $p = view.state.doc.resolve(inside);
+      for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "tableRow") return { tr, pos: $p.before(d) };
+      return null;
+    };
     return [
+      new Plugin({
+        key: rowKey,
+        props: {
+          handleDOMEvents: {
+            mousemove(view: any, ev: MouseEvent) {
+              if (ev.buttons) return false;
+              view.dom.style.cursor = rowAt(view, ev) ? "row-resize" : "";
+              return false;
+            },
+            mousedown(view: any, ev: MouseEvent) {
+              const hit = rowAt(view, ev);
+              if (!hit) return false;
+              ev.preventDefault();
+              const scale = (() => { const r = view.dom.getBoundingClientRect(); return r.width / ((view.dom as HTMLElement).offsetWidth || r.width) || 1; })();
+              const h0 = hit.tr.getBoundingClientRect().height / scale;
+              const y0 = ev.clientY;
+              let h = h0;
+              const move = (e2: MouseEvent) => {
+                h = Math.max(14, Math.round(h0 + (e2.clientY - y0) / scale));
+                hit.tr.style.height = h + "px";
+              };
+              const up = () => {
+                window.removeEventListener("mousemove", move, true);
+                window.removeEventListener("mouseup", up, true);
+                const node = view.state.doc.nodeAt(hit.pos);
+                if (node) view.dispatch(view.state.tr.setNodeMarkup(hit.pos, undefined, { ...node.attrs, height: h }));
+              };
+              window.addEventListener("mousemove", move, true);
+              window.addEventListener("mouseup", up, true);
+              return true;
+            },
+          },
+        },
+      }),
       new Plugin({
         key: logicKey,
         appendTransaction(trs, _old, state) {
