@@ -1,3 +1,5 @@
+import { applyPlan, AgentPlan, buildAgentPrompt, describeOp, parsePlan } from "../lib/agent";
+import { cmToPx, pageDims } from "../lib/units";
 import React, { useMemo, useState } from "react";
 import type { Ctx } from "./ctx";
 import type { ApiKeyEntry, ReviewComment, ThemeMode } from "../types";
@@ -91,7 +93,62 @@ export function CommentDlg({ x, comments, setComments, close }: { x: Ctx; commen
 }
 
 // ---------------- Yapay zeka paneli ----------------
+function AgentBox({ x, keys, setKeys }: { x: Ctx; keys: ApiKeyEntry[]; setKeys: (k: ApiKeyEntry[]) => void }) {
+  const e = x.ed;
+  const [cmd, setCmd] = useState("");
+  const [plan, setPlan] = useState<AgentPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+  const presets = [...x.cfg.stylePresets, ...x.userStyles];
+  const plan_ = async () => {
+    if (!e || !cmd.trim()) return;
+    setBusy(true); setErr(""); setPlan(null); setDone("");
+    try {
+      const res = await callAi(keys, x.cfg.aiModels, buildAgentPrompt(e, cmd, presets), { onKeyState: (id, patch) => setKeys(keys.map((k) => (k.id === id ? { ...k, ...patch } : k))) });
+      setPlan(parsePlan(res));
+    } catch (er: any) { setErr(er?.message || String(er)); }
+    setBusy(false);
+  };
+  const apply = () => {
+    if (!e || !plan) return;
+    const pg = x.tab!.page;
+    const d = pageDims(pg);
+    const r = applyPlan(e, plan.ops, presets, Math.round(cmToPx(d.w - pg.margins.left - pg.margins.right)));
+    setDone(`${r.applied} işlem uygulandı.` + (r.notes.length ? " Notlar: " + r.notes.join(" · ") : "") + " (Ctrl+Z ile tek adımda geri alınır)");
+    setPlan(null);
+  };
+  return (
+    <>
+      <div className="aw-note">Komut verin; ör. <i>"Seçili metni Konu başlığı stiline çevir"</i>, <i>"iki yana yaslanmamış paragrafları yasla"</i>, <i>"seçili metni tabloya dönüştür, yalnız satır çizgileri 0,5 px olsun"</i>, <i>"imlecin altına A. B. C. maddeli liste ekle"</i>. Önce plan gösterilir, onaylarsanız uygulanır.</div>
+      <textarea className="aw-ta" style={{ minHeight: 80 }} placeholder="Komutunuz…" value={cmd} onChange={(ev) => setCmd(ev.target.value)} />
+      <div><button className="aw-primary" disabled={busy || !cmd.trim() || !e} onClick={plan_}>{busy ? "Planlanıyor…" : "Planla"}</button></div>
+      {err && <div className="aw-note" style={{ color: "var(--danger)" }}>{err}</div>}
+      {!keys.some((k) => k.active) && <div className="aw-note">API anahtarı yok: Dosya → Ayarlar → Yapay Zeka.</div>}
+      {plan && (
+        <>
+          <div className="aw-h">Plan</div>
+          <div className="aw-note">{plan.summary}</div>
+          <div className="aw-list">{plan.ops.map((o, i) => <div key={i}><span>{i + 1}. {describeOp(o)}</span></div>)}</div>
+          <div className="aw-row"><button className="aw-primary" onClick={apply}>Uygula</button><button className="aw-secondary" onClick={() => setPlan(null)}>Vazgeç</button></div>
+        </>
+      )}
+      {done && <div className="aw-note">{done}</div>}
+    </>
+  );
+}
+
 export function AiPanel({ x, keys, setKeys }: { x: Ctx; keys: ApiKeyEntry[]; setKeys: (k: ApiKeyEntry[]) => void }) {
+  const [mode, setMode] = useState<"text" | "cmd">("text");
+  return (
+    <>
+      <div className="aw-row"><button className={mode === "text" ? "aw-primary" : "aw-secondary"} onClick={() => setMode("text")}>Metin işlemleri</button><button className={mode === "cmd" ? "aw-primary" : "aw-secondary"} onClick={() => setMode("cmd")}>Komut (ajan)</button></div>
+      {mode === "cmd" ? <AgentBox x={x} keys={keys} setKeys={setKeys} /> : <AiTextBox x={x} keys={keys} setKeys={setKeys} />}
+    </>
+  );
+}
+
+function AiTextBox({ x, keys, setKeys }: { x: Ctx; keys: ApiKeyEntry[]; setKeys: (k: ApiKeyEntry[]) => void }) {
   const [task, setTask] = useState<AiTask>("rewrite");
   const [instr, setInstr] = useState("");
   const [out, setOut] = useState("");

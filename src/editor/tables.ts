@@ -59,6 +59,11 @@ const cellAttrs = () => ({
       return { "data-borders": JSON.stringify(b), style: st };
     },
   },
+  textDir: {
+    default: null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-tdir"),
+    renderHTML: (a: any) => (a.textDir === "tb" ? { "data-tdir": "tb", style: "writing-mode:vertical-rl" } : a.textDir === "bt" ? { "data-tdir": "bt", style: "writing-mode:vertical-rl;transform:none;text-orientation:mixed" } : {}),
+  },
   padding: {
     default: null,
     parseHTML: (el: HTMLElement) => el.getAttribute("data-padding"),

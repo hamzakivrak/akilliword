@@ -8,6 +8,7 @@ import {
   Document,
   ExternalHyperlink,
   FootnoteReferenceRun,
+  TextDirection,
   LeaderType,
   Footer,
   Header,
@@ -551,6 +552,7 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
           columnSpan: cs > 1 ? cs : undefined,
           rowSpan: (a.rowspan || 1) > 1 ? a.rowspan : undefined,
           shading: bgHex ? { type: ShadingType.CLEAR, fill: bgHex, color: "auto" } : undefined,
+          ...(a.textDir === "tb" ? { textDirection: TextDirection.TOP_TO_BOTTOM_RIGHT_TO_LEFT } : a.textDir === "bt" ? { textDirection: TextDirection.BOTTOM_TO_TOP_LEFT_TO_RIGHT } : {}),
           verticalAlign: a.vAlign === "middle" || a.vAlign === "center" ? VerticalAlign.CENTER : a.vAlign === "bottom" ? VerticalAlign.BOTTOM : undefined,
           borders: a.borders ? { top: cssB(a.borders.top), bottom: cssB(a.borders.bottom), left: cssB(a.borders.left), right: cssB(a.borders.right) } : { top: border, bottom: border, left: border, right: border },
           ...(a.padding
