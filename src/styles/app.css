@@ -307,3 +307,10 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-toc-row:hover .t { text-decoration: underline; }
 .aw-toc-row .d { flex: 1; border-bottom: 1px dotted #666; transform: translateY(-3px); min-width: 12px; }
 .aw-toc-row .p { min-width: 1.5em; text-align: right; }
+
+.aw-region-pm { font-family: inherit; }
+.aw-region-pm p { margin: 0; }
+.aw-region-pm table { margin: 0; }
+.aw-region-edit .ProseMirror { outline: none; min-height: 80px; }
+.aw-region-edit .ProseMirror p { margin: 0; }
+.aw-region-edit .ProseMirror table { margin: 0; }

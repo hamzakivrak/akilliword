@@ -24,6 +24,7 @@ export interface Region {
   titleAlign: "left" | "center" | "right";
   fontSize: number; // pt
   color?: string;
+  blocks?: JNode[]; // tam içerik (tablo/resim/hizalama dahil); varsa üstteki alanlara göre önceliklidir
 }
 
 export interface PageNumbering {

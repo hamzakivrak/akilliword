@@ -114,6 +114,7 @@ interface Ctx {
   seq: number;
   footnotes: Record<number, { children: Paragraph[] }>;
   fnSeq: number;
+  region?: boolean; // üst/alt bilgi içeriği yazılıyor: {sayfa} vb. alan olur
 }
 
 const BULLET_CHARS: Record<string, string> = { disc: "•", circle: "◦", square: "▪", dash: "–", arrow: "➤", check: "✓" };
@@ -274,6 +275,23 @@ function inlineChildren(nodes: JNode[] | undefined, ctx: Ctx, fx?: CellFx): Para
         out.push(new CommentRangeStart(numId(ctx, comment)));
         openComment = comment;
       }
+    }
+    if (ctx.region && /\{(sayfa|toplam|tarih|baslik)\}/i.test(n.text)) {
+      const re = /\{(sayfa|toplam|tarih|baslik)\}/gi;
+      let last = 0;
+      let m: RegExpExecArray | null;
+      const txt = n.text;
+      while ((m = re.exec(txt))) {
+        if (m.index > last) out.push(mkRun({ ...style, text: txt.slice(last, m.index) } as any, ins, del, ctx));
+        const k = m[1].toLowerCase();
+        if (k === "sayfa") out.push(new TextRun({ ...style, children: [PageNumber.CURRENT] } as any));
+        else if (k === "toplam") out.push(new TextRun({ ...style, children: [PageNumber.TOTAL_PAGES] } as any));
+        else if (k === "tarih") out.push(new TextRun({ ...style, text: new Date().toLocaleDateString("tr-TR") } as any));
+        else out.push(new TextRun({ ...style, text: ctx.input.title.replace(/\.[^.]+$/, "") } as any));
+        last = m.index + m[0].length;
+      }
+      if (last < txt.length) out.push(mkRun({ ...style, text: txt.slice(last) } as any, ins, del, ctx));
+      continue;
     }
     const parts = n.text.split("\t");
     const runs: ParagraphChild[] = [];
@@ -736,28 +754,39 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
   // üst / alt bilgi
   const n = page.numbering;
   const firstTitle = page.differentFirstPage;
-  const makeHeader = (region: Region, withNum: boolean) => {
-    const inj = withNum && n.show && n.position.startsWith("header") ? { col: n.position.split("-")[1] as "left" | "center" | "right", text: numberingTemplate(n.format) } : null;
-    const ps = regionParagraphs(region, inj, input, textWidthTw);
-    return ps.length ? new Header({ children: ps }) : undefined;
+  const regionContent = async (region: Region, inj: { col: "left" | "center" | "right"; text: string } | null): Promise<(Paragraph | Table)[]> => {
+    if (!region.blocks || !region.blocks.length) return regionParagraphs(region, inj, input, textWidthTw);
+    ctx.region = true;
+    try {
+      const out = await blocks(region.blocks, ctx);
+      if (inj) out.push(new Paragraph({ alignment: alignOf(inj.col), children: tokenRuns(inj.text, input.title, region.fontSize, region.color) }));
+      return out;
+    } finally {
+      ctx.region = false;
+    }
   };
-  const makeFooter = (region: Region, withNum: boolean) => {
+  const makeHeader = async (region: Region, withNum: boolean) => {
+    const inj = withNum && n.show && n.position.startsWith("header") ? { col: n.position.split("-")[1] as "left" | "center" | "right", text: numberingTemplate(n.format) } : null;
+    const ps = await regionContent(region, inj);
+    return ps.length ? new Header({ children: ps as any }) : undefined;
+  };
+  const makeFooter = async (region: Region, withNum: boolean) => {
     const inj = withNum && n.show && n.position.startsWith("footer") ? { col: n.position.split("-")[1] as "left" | "center" | "right", text: numberingTemplate(n.format) } : null;
-    const ps = regionParagraphs(region, inj, input, textWidthTw);
-    return ps.length ? new Footer({ children: ps }) : undefined;
+    const ps = await regionContent(region, inj);
+    return ps.length ? new Footer({ children: ps as any }) : undefined;
   };
   const titlePage = firstTitle || n.excludeFirst;
   const headers: any = {};
   const footers: any = {};
-  const hDef = makeHeader(page.header, true);
+  const hDef = await makeHeader(page.header, true);
   if (hDef) headers.default = hDef;
-  const fDef = makeFooter(page.footer, true);
+  const fDef = await makeFooter(page.footer, true);
   if (fDef) footers.default = fDef;
   if (titlePage) {
     const firstRegion = firstTitle ? page.firstHeader : page.header;
-    const hFirst = makeHeader(firstRegion, !n.excludeFirst);
+    const hFirst = await makeHeader(firstRegion, !n.excludeFirst);
     if (hFirst) headers.first = hFirst;
-    const fFirst = makeFooter(page.footer, !n.excludeFirst);
+    const fFirst = await makeFooter(page.footer, !n.excludeFirst);
     if (fFirst) footers.first = fFirst;
   }
 

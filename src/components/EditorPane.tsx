@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
+import { regionBlocksHtml } from "../editor/regionHtml";
 import type { DocTab, PageSettings, Region, SmartVariable } from "../types";
 import type { FullConfig } from "../lib/config";
 import { buildExtensions } from "../editor/extensions";
@@ -39,10 +40,17 @@ function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, 
     return base;
   };
   const style: React.CSSProperties = { fontSize: region.fontSize + "pt", color: region.color || undefined };
+  const bodyHtml = region.blocks && region.blocks.length ? regionBlocksHtml(region.blocks, pageNo, total, title) : null;
   const jc = region.imageAlign === "center" ? "center" : region.imageAlign === "right" ? "flex-end" : "flex-start";
   return (
-    <div ref={innerRef} className="aw-region" style={style} onClick={onClick} onTouchEnd={undefined} title={kind === "first" ? "Antet — düzenlemek için tıklayın" : kind === "header" ? "Üst bilgi — düzenlemek için tıklayın" : "Alt bilgi — düzenlemek için tıklayın"}>
-      <span className="hint">{kind === "first" ? "Antet" : kind === "header" ? "Üst bilgi" : "Alt bilgi"} ✎</span>
+    <div ref={innerRef} className="aw-region" style={style} onDoubleClick={onClick} title={kind === "first" ? "Antet — düzenlemek için çift tıklayın" : kind === "header" ? "Üst bilgi — düzenlemek için çift tıklayın" : "Alt bilgi — düzenlemek için çift tıklayın"}>
+      <span className="hint">{kind === "first" ? "Antet" : kind === "header" ? "Üst bilgi" : "Alt bilgi"} ✎ çift tıkla</span>
+      {bodyHtml !== null ? (
+        <>
+          <div className="ProseMirror aw-region-pm" dangerouslySetInnerHTML={{ __html: bodyHtml }} />
+          {numLabel && <div style={{ textAlign: numCol || "center" }}>{numLabel}</div>}
+        </>
+      ) : (<>
       {region.image && (
         <div className="rimg" style={{ justifyContent: jc }}>
           <img src={region.image} style={{ width: region.imageWidth }} alt="" />
@@ -59,6 +67,7 @@ function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, 
         <div>{col("center")}</div>
         <div>{col("right")}</div>
       </div>
+      </>)}
     </div>
   );
 }

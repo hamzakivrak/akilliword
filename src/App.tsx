@@ -516,7 +516,7 @@ export default function App() {
         onDirty={onDirty}
         onTick={() => setTick((n) => n + 1)}
         onContext={(x, y) => { setFocusPane(p); setCtxSub(""); setCtxMenu({ x, y }); }}
-        onRegion={(kind) => setDlg({ name: "region", props: { kind } })}
+        onRegion={(kind) => setDlg({ name: "regionEdit", props: { kind } })}
         onTableMenu={(x, y) => setTblMenu({ x, y })}
         onPage={(id, patch) => { const tt = tabById(id); if (tt) updateTabById(id, { page: { ...tt.page, ...patch } }, true); }}
         onCommentClick={() => setSide("review")}

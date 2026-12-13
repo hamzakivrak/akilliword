@@ -384,6 +384,7 @@ class Importer {
       else content.push({ type: "text", text, ...(marks.length ? { marks } : {}) });
     };
 
+    let fieldState: { instr: string; token?: boolean; skipping: boolean } | null = null;
     const walk = async (parent: XNode, link?: string, track?: { kind: "ins" | "del"; author: string; date: string }) => {
       for (const c of kids(parent)) {
         switch (c.name) {
@@ -396,6 +397,23 @@ class Importer {
               buf = "";
             };
             for (const rc of kids(c)) {
+              if (rc.name === "w:fldChar") {
+                const ft = W(rc, "fldCharType");
+                if (ft === "begin") { fieldState = { instr: "", skipping: false }; }
+                else if (ft === "separate" && fieldState) { if (fieldState.token) fieldState.skipping = true; }
+                else if (ft === "end") { fieldState = null; }
+                continue;
+              }
+              if (rc.name === "w:instrText" && fieldState) {
+                fieldState.instr += textOf(rc);
+                const ins = fieldState.instr.trim().toUpperCase();
+                if (!fieldState.token && (ins.startsWith("PAGE") || ins.startsWith("NUMPAGES"))) {
+                  fieldState.token = true;
+                  buf += ins.startsWith("PAGE") ? "{sayfa}" : "{toplam}";
+                }
+                continue;
+              }
+              if (fieldState?.skipping && rc.name === "w:t") continue;
               if (rc.name === "w:t" || rc.name === "w:delText") buf += textOf(rc);
               else if (rc.name === "w:tab") buf += "\t";
               else if (rc.name === "w:br" || rc.name === "w:cr") {
@@ -435,10 +453,17 @@ class Importer {
           case "w:del":
             await walk(c, link, { kind: "del", author: W(c, "author") || "Yazar", date: W(c, "date") || "" });
             break;
+          case "w:fldSimple": {
+            const ins = (attr(c, "w:instr") || "").trim().toUpperCase();
+            if (ins.startsWith("PAGE") || ins.startsWith("NUMPAGES")) {
+              const rr = kid(c, "w:r");
+              pushText(ins.startsWith("PAGE") ? "{sayfa}" : "{toplam}", rr && kid(rr, "w:rPr") ? [kid(rr, "w:rPr")!] : [], link, track);
+            } else await walk(c, link, track);
+            break;
+          }
           case "w:smartTag":
           case "w:sdt":
           case "w:sdtContent":
-          case "w:fldSimple":
             await walk(c, link, track);
             break;
           case "w:commentRangeStart": {
@@ -498,7 +523,23 @@ class Importer {
     };
     const blip = find(d, "a:blip");
     const rid = attr(blip, "r:embed");
-    if (!rid) return undefined;
+    if (!rid) {
+      // eski VML resim (w:pict / v:imagedata)
+      const vi = find(d, "v:imagedata");
+      const vrid = attr(vi, "r:id") || attr(vi, "r:pict");
+      if (!vrid) return undefined;
+      const vsrc = await this.loadImage(vrid, rels, base);
+      if (!vsrc) return undefined;
+      const shape = find(d, "v:shape") || find(d, "v:rect");
+      const st = attr(shape, "style") || "";
+      const wm = st.match(/width:\s*([\d.]+)(pt|px|in|cm)?/);
+      let w = 120;
+      if (wm) {
+        const v = parseFloat(wm[1]);
+        w = Math.round(wm[2] === "px" ? v : wm[2] === "in" ? v * 96 : wm[2] === "cm" ? v * 37.8 : v * 1.333);
+      }
+      return { type: "image", attrs: { src: vsrc, width: w } };
+    }
     const src = await this.loadImage(rid, rels, base);
     if (!src) return undefined;
     const ext = find(d, "wp:extent");
@@ -910,6 +951,26 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
         }
       });
     }
+    // tam içerik: tablo, resim, hizalama, biçim korunarak (çift tıklayınca düzenlenebilir)
+    try {
+      const wrapper: XNode = { name: "w:body", attrs: {}, children: [] };
+      const lift = (n: XNode) => {
+        for (const c of kids(n)) {
+          if (c.name === "w:sdt" || c.name === "w:sdtContent") lift(c);
+          else wrapper.children.push(c);
+        }
+      };
+      lift(root);
+      const blocks = await importer.blocks(wrapper, rels, base);
+      const hasContent = (b: JNode): boolean => b.type === "image" || b.type === "table" || (b.type === "text" && !!b.text?.trim()) || (b.content || []).some(hasContent);
+      if (blocks.some(hasContent)) {
+        // üst bilgide gövde boşlukları olmasın: yalnız sondaki boş paragrafları at
+        while (blocks.length > 1 && !hasContent(blocks[blocks.length - 1])) blocks.pop();
+        r.blocks = blocks;
+      }
+    } catch {
+      /* eski alan modeli kullanılır */
+    }
     return r;
   })();
 }
@@ -997,7 +1058,7 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
     const hasNum = (s: string) => /\{sayfa\}/.test(s);
     pn.show = false;
     for (const col of ["left", "center", "right"] as const) {
-      if (hasNum(foot[col])) {
+      if (!foot.blocks && hasNum(foot[col])) {
         pn.show = true;
         pn.position = ("footer-" + col) as any;
         pn.format = /\{toplam\}/.test(foot[col]) ? (/sayfa\s*\{sayfa\}/i.test(foot[col]) ? "Sayfa 1 / N" : "1 / N") : /sayfa\s*\{sayfa\}/i.test(foot[col]) ? "Sayfa 1" : /-\s*\{sayfa\}\s*-/.test(foot[col]) ? "- 1 -" : "1";
@@ -1005,7 +1066,7 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
         break;
       }
     }
-    if (!pn.show) {
+    if (!pn.show && !page.header.blocks) {
       for (const col of ["left", "center", "right"] as const) {
         if (hasNum(page.header[col])) {
           pn.show = true;
@@ -1020,7 +1081,7 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       const ff = firstFooterRegion;
       if (!hasNum(ff.left + ff.center + ff.right)) pn.excludeFirst = true;
     }
-    if (page.differentFirstPage && !(page.firstHeader.left || page.firstHeader.center || page.firstHeader.right || page.firstHeader.image)) {
+    if (page.differentFirstPage && !(page.firstHeader.left || page.firstHeader.center || page.firstHeader.right || page.firstHeader.image || page.firstHeader.blocks)) {
       page.differentFirstPage = true;
       pn.excludeFirst = true;
     }

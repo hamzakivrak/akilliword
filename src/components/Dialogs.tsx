@@ -7,6 +7,10 @@ import { loadImageFile } from "../lib/imageUtil";
 import { activeCell, setAllCells } from "../editor/tables";
 import { captureStyle, selectedText } from "../editor/commands";
 import { countWords } from "../state";
+import { EditorContent, useEditor } from "@tiptap/react";
+import { buildExtensions } from "../editor/extensions";
+import { legacyToBlocks } from "../editor/regionHtml";
+import { cmToPx } from "../lib/units";
 import { headerToKey, readTableFile } from "../lib/tableImport";
 
 export interface DlgProps {
@@ -47,6 +51,76 @@ function PageSetup({ x, close }: DlgProps) {
       </div>
       <Field label="İlk sayfa farklı (antet)" inline><input type="checkbox" checked={p.differentFirstPage} onChange={(e) => setP({ ...p, differentFirstPage: e.target.checked })} /></Field>
       <div className="aw-note">Sayfa boyutu: {pageDims(p).w} × {pageDims(p).h} cm. Üst bilgi/antet büyüdükçe üst boşluk otomatik genişler.</div>
+    </Modal>
+  );
+}
+
+
+// ---------------- Üst bilgi / alt bilgi: Word gibi tam düzenleme ----------------
+function RegionEdit({ x, props, close }: DlgProps) {
+  const kind: "header" | "footer" | "first" = props.kind;
+  const page = x.tab!.page;
+  const key = kind === "header" ? "header" : kind === "footer" ? "footer" : "firstHeader";
+  const region: Region = page[key];
+  const [diff, setDiff] = useState(page.differentFirstPage);
+  const [fs, setFs] = useState(region.fontSize || 10);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const exts = useMemo(() => buildExtensions().filter((e: any) => e.name !== "pagination"), []);
+  const ed = useEditor({
+    extensions: exts,
+    content: { type: "doc", content: region.blocks && region.blocks.length ? region.blocks : legacyToBlocks(region) } as any,
+    autofocus: "end",
+  });
+  const widthPx = Math.round(cmToPx(pageDims(page).w - page.margins.left - page.margins.right));
+  const save = () => {
+    if (!ed) return;
+    const blocks = ed.getJSON().content || [];
+    const empty = blocks.every((b: any) => b.type === "paragraph" && !(b.content || []).length);
+    x.updatePage({ [key]: { ...region, blocks: empty ? undefined : blocks, fontSize: fs, left: "", center: "", right: "", title: "", subtitle: "", image: undefined }, differentFirstPage: diff } as any);
+    close();
+  };
+  const B = (label: string, run: () => void, title?: string) => <button className="aw-secondary" title={title || label} onMouseDown={(e) => e.preventDefault()} onClick={run}>{label}</button>;
+  const label = kind === "first" ? "Antet (ilk sayfa üst bilgisi)" : kind === "header" ? "Üst bilgi" : "Alt bilgi";
+  const upImg = async (f?: File | null) => {
+    if (!f || !ed) return;
+    const img = await loadImageFile(f, 1400);
+    ed.chain().focus().setImage({ src: img.src, width: Math.min(img.width, 140) }).run();
+  };
+  return (
+    <Modal title={label + " — çift tıklayıp düzenleyin"} size="wide" onClose={close} footer={<Foot close={close} ok={save} />}>
+      {kind !== "footer" && (
+        <div className="aw-row">
+          <button className="aw-secondary" onClick={() => { if (ed) { const blocks = ed.getJSON().content || []; x.updatePage({ [key]: { ...region, blocks, fontSize: fs }, differentFirstPage: diff } as any); } x.dlg("regionEdit", { kind: kind === "first" ? "header" : "first" }); }}>
+            {kind === "first" ? "→ Diğer sayfaların üst bilgisi" : "→ Antet (ilk sayfa)"}
+          </button>
+          <Field label="İlk sayfada farklı antet" inline><input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /></Field>
+        </div>
+      )}
+      {ed && (
+        <div className="aw-row" style={{ flexWrap: "wrap" }}>
+          {B("K", () => ed.chain().focus().toggleBold().run(), "Kalın")}
+          {B("İ", () => ed.chain().focus().toggleItalic().run(), "İtalik")}
+          {B("A̲", () => ed.chain().focus().toggleUnderline().run(), "Altı çizili")}
+          {B("⯇", () => ed.chain().focus().setTextAlign("left").run(), "Sola")}
+          {B("≡", () => ed.chain().focus().setTextAlign("center").run(), "Ortala")}
+          {B("⯈", () => ed.chain().focus().setTextAlign("right").run(), "Sağa")}
+          {B("☰", () => ed.chain().focus().setTextAlign("justify").run(), "İki yana")}
+          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { upImg(e.target.files?.[0]); e.target.value = ""; }} />
+          {B("🖼 Resim", () => fileRef.current?.click())}
+          {B("▦ Tablo 1×3", () => ed.chain().focus().insertTable({ rows: 1, cols: 3, withHeaderRow: false }).run())}
+          {B("▦ Tablo 2×2", () => ed.chain().focus().insertTable({ rows: 2, cols: 2, withHeaderRow: false }).run())}
+          {B("{sayfa}", () => ed.chain().focus().insertContent("{sayfa}").run(), "Sayfa numarası")}
+          {B("{toplam}", () => ed.chain().focus().insertContent("{toplam}").run(), "Toplam sayfa")}
+          {B("{tarih}", () => ed.chain().focus().insertContent("{tarih}").run(), "Tarih")}
+          <Field label="Yazı (pt)" inline><NumberIn value={fs} min={6} max={40} onChange={setFs} /></Field>
+        </div>
+      )}
+      <div className="aw-note">Sayfa numarası için {"{sayfa}"} / {"{toplam}"} ekleyin; docx'te gerçek alan olur. Tabloda sütun çizgisini sürükleyerek genişlik, hücrelere sağ tıklayarak kenarlık ayarlanır (ana belgedeki tablo araçları geçerlidir).</div>
+      <div style={{ overflow: "auto", maxHeight: "55vh", background: "#fff", border: "1px solid var(--border,#ccc)", padding: 8 }}>
+        <div className="aw-region-edit" style={{ width: widthPx, fontSize: fs + "pt", margin: "0 auto" }}>
+          {ed && <EditorContent editor={ed} />}
+        </div>
+      </div>
     </Modal>
   );
 }
@@ -436,7 +510,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;
