@@ -4,7 +4,8 @@ import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, sav
 import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/storage";
 import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
 import { startDictation } from "./lib/dictation";
-import { cmToPx, pageDims } from "./lib/units";
+import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
+import { regionToPrint } from "./lib/printRegion";
 import { isDirty, newTab } from "./state";
 import type { Ctx } from "./components/ctx";
 import EditorPane from "./components/EditorPane";
@@ -44,7 +45,7 @@ function escCss(s: string) {
   return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\A ") + '"';
 }
 
-function printDoc(tab: DocTab) {
+async function printDoc(tab: DocTab) {
   const p = tab.page;
   const d = pageDims(p);
   const m = p.margins;
@@ -82,11 +83,28 @@ function printDoc(tab: DocTab) {
     const isNum = numExpr && n.position === `${hf}-${c}`;
     return toContent(t, isNum ? numExpr : null);
   };
+  // resimli / tablolu üst-alt bilgiler: görüntü olarak kenar kutusuna basılır
+  const wPx = Math.round((d.w - m.left - m.right) * PX_PER_CM);
+  const title = stripExt(tab.title);
+  const pr = {
+    header: await regionToPrint(p.header, wPx, tab.baseFont, title),
+    first: p.differentFirstPage ? await regionToPrint(p.firstHeader, wPx, tab.baseFont, title) : null,
+    footer: await regionToPrint(p.footer, wPx, tab.baseFont, title),
+  };
+  const cmH = (r: { heightPx: number } | null) => (r ? r.heightPx / PX_PER_CM : 0);
+  const topM = (r: { heightPx: number } | null) => (r ? Math.max(m.top, p.headerDistance + cmH(r) + 0.2) : m.top);
+  const botM = (r: { heightPx: number } | null) => (r ? Math.max(m.bottom, p.footerDistance + cmH(r) + 0.2) : m.bottom);
+  const imgBox = (pos: "top" | "bottom", r: any, dist: number) => `@${pos}-center { content: url("${r.url}"); width: ${d.w - m.left - m.right}cm; vertical-align: ${pos === "top" ? "top" : "bottom"}; padding-${pos}: ${dist}cm; }`;
+  const counterBox = (r: any) => (r?.counter ? `@bottom-${r.counter.align} { content: ${r.counter.expr}; font-size: ${p.footer.fontSize}pt; vertical-align: bottom; padding-bottom: ${p.footerDistance}cm; }` : "");
+  const hdrImg = pr.header ? imgBox("top", pr.header, p.headerDistance) : "";
   const css = [
-    `@page { size: ${d.w}cm ${d.h}cm; margin: ${m.top}cm ${m.right}cm ${m.bottom}cm ${m.left}cm;`,
-    ...(["left", "center", "right"] as const).flatMap((c) => [box(`top-${c}`, place("header", c)), box(`bottom-${c}`, place("footer", c))]),
+    `@page { size: ${d.w}cm ${d.h}cm; margin: ${topM(pr.header)}cm ${m.right}cm ${botM(pr.footer)}cm ${m.left}cm;`,
+    hdrImg,
+    pr.footer ? imgBox("bottom", pr.footer, p.footerDistance) + counterBox(pr.footer) : "",
+    ...(["left", "center", "right"] as const).flatMap((c) => [pr.header ? "" : box(`top-${c}`, place("header", c)), pr.footer ? "" : box(`bottom-${c}`, place("footer", c))]),
     `}`,
-    p.differentFirstPage ? `@page :first { ${(["left", "center", "right"] as const).map((c) => box(`top-${c}`, toContent(((p.firstHeader as any)[c] || "") + (c === "center" ? [p.firstHeader.title, p.firstHeader.subtitle].filter(Boolean).join("\n") : ""), null))).join(" ")} ${n.excludeFirst ? "@bottom-center { content: none } @bottom-left { content: none } @bottom-right { content: none }" : ""} }` : "",
+    p.differentFirstPage && pr.first ? `@page :first { margin-top: ${topM(pr.first)}cm; ${imgBox("top", pr.first, p.headerDistance)} }` : "",
+    p.differentFirstPage && !pr.first ? `@page :first { ${(["left", "center", "right"] as const).map((c) => box(`top-${c}`, toContent(((p.firstHeader as any)[c] || "") + (c === "center" ? [p.firstHeader.title, p.firstHeader.subtitle].filter(Boolean).join("\n") : ""), null))).join(" ")} ${n.excludeFirst ? "@bottom-center { content: none } @bottom-left { content: none } @bottom-right { content: none }" : ""} }` : "",
   ].join("\n");
   const st = document.createElement("style");
   st.id = "aw-print-style";
