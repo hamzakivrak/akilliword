@@ -100,6 +100,7 @@ class Importer {
   defaultsR?: XNode;
   defaultsP?: XNode;
   cellPPr: XNode[] = [];
+  cellRPr: XNode[] = [];
   counters: Record<string, number[]> = {};
   commentsXml: Record<string, { author: string; date: string; text: string }> = {};
   footnotes: Record<string, string> = {};
@@ -370,7 +371,7 @@ class Importer {
     let lastPageBreak = false;
     // Başlık paragraflarında stilin kalın/punto değerleri düğümün kendisinden gelir; run'lara işaret olarak yazılmaz.
     const isHeadingPara = !!(chain.heading || (outline !== undefined && outline < 6));
-    const base0 = [...(isHeadingPara ? [] : chain.rPr), ...(kid(pPr, "w:rPr") && !isHeadingPara ? [kid(pPr, "w:rPr")!] : [])];
+    const base0 = [...(isHeadingPara ? [] : [...this.cellRPr, ...chain.rPr]), ...(kid(pPr, "w:rPr") && !isHeadingPara ? [kid(pPr, "w:rPr")!] : [])];
 
     const pushText = (text: string, rPrs: XNode[], link?: string, track?: { kind: "ins" | "del"; author: string; date: string }) => {
       if (!text) return;
@@ -636,8 +637,18 @@ class Importer {
         cur = this.styles[cur].based;
       }
     }
+    const styleRPr: XNode[] = [];
+    {
+      let cur = styleId, g = 0;
+      while (cur && this.styles[cur] && g++ < 12) {
+        if (this.styles[cur].rPr) styleRPr.unshift(this.styles[cur].rPr!);
+        cur = this.styles[cur].based;
+      }
+    }
     const prevPPr = this.cellPPr;
+    const prevRPr = this.cellRPr;
     this.cellPPr = stylePPr;
+    this.cellRPr = styleRPr;
     const ncols = grid.length || Math.max(1, ...rowNodes.map((r) => kids(r, "w:tc").length));
     const nrows = rowNodes.length;
 
@@ -707,7 +718,15 @@ class Importer {
       rows.push({ type: "tableRow", ...(rowH > 8 ? { attrs: { height: rowH } } : {}), content: cells });
     }
     this.cellPPr = prevPPr;
-    return { type: "table", content: rows };
+    this.cellRPr = prevRPr;
+    // tablonun sayfadaki konumu ve girintisi
+    const tAttrs: Record<string, any> = {};
+    const tjc = W(kid(tblPr, "w:jc"), "val");
+    if (tjc === "center") tAttrs.align = "center";
+    else if (tjc === "right" || tjc === "end") tAttrs.align = "right";
+    const ind = parseInt(W(kid(tblPr, "w:tblInd"), "w") || "0", 10);
+    if (ind > 30) tAttrs.indent = Math.round(ind / 15);
+    return { type: "table", ...(Object.keys(tAttrs).length ? { attrs: tAttrs } : {}), content: rows };
   }
 
   // ---- blok listesi ----

@@ -573,6 +573,8 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
     columnWidths: colTw,
     width: { size: colTw.reduce((a, b) => a + b, 0), type: WidthType.DXA },
     layout: TableLayoutType.FIXED,
+    ...(node.attrs?.align === "center" ? { alignment: AlignmentType.CENTER } : node.attrs?.align === "right" ? { alignment: AlignmentType.RIGHT } : {}),
+    ...(node.attrs?.indent && !node.attrs?.align ? { indent: { size: Math.round(Number(node.attrs.indent) * 15), type: WidthType.DXA } } : {}),
   });
 }
 

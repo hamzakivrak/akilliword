@@ -1,5 +1,5 @@
 import type { TextStylePreset } from "../types";
-import { activeCell, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells } from "./tables";
+import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells, setTablePosition } from "./tables";
 
 /** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
 export type Ed = any;
@@ -189,6 +189,13 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
     { id: "vtop", label: "Dikey hizala: üst", run: () => c().setCellAttribute("vAlign", "top").run() },
     { id: "vmid", label: "Dikey hizala: orta", run: () => c().setCellAttribute("vAlign", "middle").run() },
     { id: "vbot", label: "Dikey hizala: alt", run: () => c().setCellAttribute("vAlign", "bottom").run() },
+    { id: "tpl", label: "Tablo konumu: sola", run: () => setTablePosition(e, "left", 0), sep: true },
+    { id: "tpc", label: "Tablo konumu: ortala", run: () => setTablePosition(e, "center") },
+    { id: "tpr", label: "Tablo konumu: sağa", run: () => setTablePosition(e, "right") },
+    { id: "tal", label: "Tablodaki/seçili hücrelerdeki metin: sola", run: () => alignTableText(e, "left") },
+    { id: "tac", label: "Tablodaki/seçili hücrelerdeki metin: ortala", run: () => alignTableText(e, "center") },
+    { id: "tar", label: "Tablodaki/seçili hücrelerdeki metin: sağa", run: () => alignTableText(e, "right") },
+    { id: "taj", label: "Tablodaki/seçili hücrelerdeki metin: iki yana", run: () => alignTableText(e, "justify") },
     { id: "fitWin", label: "Pencereye sığdır", run: () => fitToWindow(e, ask.textWidthPx), sep: true },
     { id: "fitCont", label: "İçeriğe sığdır", run: () => fitToContent(e, ask.textWidthPx) },
     { id: "eq", label: "Sütunları eşitle", run: () => equalColumns(e) },

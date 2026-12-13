@@ -78,7 +78,15 @@ const cellAttrs = () => ({
   keywordScope: attrOf("keywordScope", "data-kscope"),
 });
 
-export const AwTable = Table.configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
+export const AwTable = Table.extend({
+  addAttributes() {
+    return {
+      ...(this as any).parent?.(),
+      align: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute("data-talign"), renderHTML: (a: any) => (a.align ? { "data-talign": a.align } : {}) },
+      indent: { default: null, parseHTML: (el: HTMLElement) => Number(el.getAttribute("data-tindent")) || null, renderHTML: (a: any) => (a.indent ? { "data-tindent": a.indent } : {}) },
+    };
+  },
+}).configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
 export const AwTableRow = TableRow.extend({
   addAttributes() {
     return {
@@ -143,6 +151,26 @@ export const TableLogic = Extension.create({
       return null;
     };
     return [
+      new Plugin({
+        key: new PluginKey("awTablePos"),
+        props: {
+          // tablonun satırdaki (sayfadaki) konumu: sola / ortala / sağa + girinti
+          decorations(state: any) {
+            const decos: Decoration[] = [];
+            state.doc.descendants((n: any, pos: number) => {
+              if (n.type.name !== "table") return true;
+              const a = n.attrs.align, ind = Number(n.attrs.indent) || 0;
+              let st = "";
+              if (a === "center") st = "width:fit-content;max-width:100%;margin-left:auto;margin-right:auto";
+              else if (a === "right") st = "width:fit-content;max-width:100%;margin-left:auto";
+              else if (ind) st = `margin-left:${ind}px`;
+              if (st) decos.push(Decoration.node(pos, pos + n.nodeSize, { style: st }));
+              return false;
+            });
+            return decos.length ? DecorationSet.create(state.doc, decos) : null;
+          },
+        },
+      }),
       new Plugin({
         key: rowKey,
         props: {
@@ -418,4 +446,32 @@ export function insertTableRC(editor: any, rows: number, cols: number, header: b
 /** Seçili hücreyi (veya imlecin hücresini) döndürür. */
 export function activeCell(editor: any) {
   return cellAncestor(editor.state);
+}
+
+/** Tablonun sayfadaki konumu (sola/ortala/sağa) ve girintisi. */
+export function setTablePosition(editor: any, align: "left" | "center" | "right" | null, indentPx?: number) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const tr = editor.state.tr;
+  tr.setNodeMarkup(info.pos, undefined, { ...info.node.attrs, align: align === "left" ? null : align, indent: indentPx ?? info.node.attrs.indent });
+  editor.view.dispatch(tr);
+}
+
+/** Tablodaki (veya seçili hücrelerdeki) tüm paragrafların yatay hizasını toplu belirler. */
+export function alignTableText(editor: any, align: string | null) {
+  const { state } = editor;
+  const info = currentTable(state);
+  if (!info) return;
+  const sel: any = state.selection;
+  const ranges: [number, number][] = [];
+  if (sel.constructor.name === "CellSelection") sel.forEachCell((c: any, pos: number) => ranges.push([pos, pos + c.nodeSize]));
+  else ranges.push([info.pos, info.pos + info.node.nodeSize]);
+  const tr = state.tr;
+  for (const [a, b] of ranges) {
+    state.doc.nodesBetween(a, b, (n: any, pos: number) => {
+      if (n.type.name === "paragraph" || n.type.name === "heading") tr.setNodeMarkup(pos, undefined, { ...n.attrs, textAlign: align });
+      return true;
+    });
+  }
+  editor.view.dispatch(tr);
 }
