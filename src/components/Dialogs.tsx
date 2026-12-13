@@ -193,6 +193,7 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
   const [tbl, setTbl] = useState<{ name: string; rows: string[][] } | null>(null);
   const [rec, setRec] = useState(0);
   const [syncDoc, setSyncDoc] = useState(true);
+  const [scope, setScope] = useState<"global" | "doc">("global");
   const fileRef = useRef<HTMLInputElement>(null);
   const loadTbl = async (f: File) => {
     try {
@@ -205,7 +206,7 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
     if (!tbl) return;
     const head = tbl.rows[0], row = tbl.rows[rec + 1] || [];
     const fresh: SmartVariable[] = [];
-    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: tbl.name }); });
+    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: tbl.name, scope }); });
     const keys = new Set(fresh.map((v) => v.key));
     setList([...list.filter((v) => !(keys.has(v.key) || v.source === tbl.name)), ...fresh]);
   };
@@ -220,7 +221,7 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
         if (frag.childCount === 1 && frag.firstChild.isTextblock) json = frag.firstChild.content.toJSON();
       } catch { /* düz metin */ }
     }
-    setList([...list.filter((v) => v.key !== k), { key: k, text, json }]);
+    setList([...list.filter((v) => v.key !== k), { key: k, text, json, scope }]);
     setKey(""); setText("");
   };
   return (
@@ -249,12 +250,16 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
       </div>
       <Field label="Kaydedince belgedeki eski değerleri yenisiyle değiştir" inline><input type="checkbox" checked={syncDoc} onChange={(ev) => setSyncDoc(ev.target.checked)} /></Field>
       {tbl && <div className="aw-note">İlk satır başlık sayılır: her sütun başlığı <b>@@başlık</b> değişkeni olur (boşluklar _ olur). Kayıt seçip tekrar atayınca değerler değişir.</div>}
+      <div className="aw-row"><b>Kapsam:</b>
+        <label><input type="radio" checked={scope === "global"} onChange={() => setScope("global")} /> Genel (tüm belgeler)</label>
+        <label><input type="radio" checked={scope === "doc"} onChange={() => setScope("doc")} /> Yalnız bu belge</label></div>
       <div className="aw-row"><input className="aw-in" placeholder="Anahtar (ör. adres → @@adres)" value={key} onChange={(ev) => setKey(ev.target.value)} />{sel && <Field label="Biçimi koru" inline><input type="checkbox" checked={useJson} onChange={(ev) => setUseJson(ev.target.checked)} /></Field>}</div>
       <textarea className="aw-ta" placeholder="Yerleşecek metin (çok satırlı olabilir)" value={text} onChange={(ev) => setText(ev.target.value)} />
       <div><button className="aw-primary" onClick={add}>Ekle / güncelle</button></div>
       <div className="aw-list">
         {list.map((v) => (
-          <div key={v.key}><b style={{ minWidth: 90 }}>{v.key}</b><span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.text}</span>
+          <div key={v.key}><b style={{ minWidth: 90 }}>{v.key}</b><span className="aw-note" style={{ minWidth: 70 }}>{v.scope === "doc" ? "Bu belge" : "Genel"}</span>
+            <button className="aw-secondary" title="Kapsamı değiştir" onClick={() => setList(list.map((y) => (y.key === v.key ? { ...y, scope: y.scope === "doc" ? "global" : "doc" } : y)))}>⇄</button><span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.text}</span>
             {v.text.length >= 3 && e && <span className="aw-note" title="Belgede bu değerin geçtiği yer sayısı">{(e.getText().split(v.text).length - 1)} yerde</span>}
             <button className="aw-secondary" onClick={() => { setKey(v.key); setText(v.text); }}>Düzenle</button>
             <button className="aw-secondary" onClick={() => setList(list.filter((y) => y.key !== v.key))}>Sil</button></div>

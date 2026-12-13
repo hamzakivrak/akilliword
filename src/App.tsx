@@ -149,6 +149,19 @@ export default function App() {
   useEffect(() => { if (cfg.remoteConfigUrl) fetchRemoteConfig(cfg.remoteConfigUrl).then((r) => r.ok && r.changed && toast("Yapılandırma güncellendi — yeniden başlatınca uygulanır.")); /* eslint-disable-next-line */ }, []);
 
   const setVars = (v: SmartVariable[]) => { setVarsState(v); ls.set("aw.vars", v); };
+  // etkin değişkenler: belgeye özel olanlar, aynı anahtarlı genel olanın önüne geçer
+  const docVars = tab?.vars || [];
+  const effVars: SmartVariable[] = [
+    ...docVars.map((v) => ({ ...v, scope: "doc" as const })),
+    ...vars.filter((g) => !docVars.some((d) => d.key === g.key)).map((v) => ({ ...v, scope: "global" as const })),
+  ];
+  const setAllVars = (list: SmartVariable[]) => {
+    const doc = list.filter((v) => v.scope === "doc");
+    const glob = list.filter((v) => v.scope !== "doc").map(({ scope, ...r }) => r);
+    const keep = vars.filter((g) => doc.some((d) => d.key === g.key) && !glob.some((x) => x.key === g.key));
+    setVars([...glob, ...keep]);
+    if (tab) updateTabById(tab.id, { vars: doc }, true);
+  };
   const setUserStyles = (s: TextStylePreset[]) => { setUserStylesState(s); ls.set("aw.styles", s); };
   useEffect(() => { secureGet("aw.keys").then((s) => { try { if (s) setKeysState(JSON.parse(s)); } catch { /* bozuk */ } keysLoaded.current = true; }); }, []);
   const setKeys = (k: ApiKeyEntry[]) => { setKeysState(k); if (keysLoaded.current) secureSet("aw.keys", JSON.stringify(k)).then((ok) => !ok && toast("Anahtarlar şifrelenemedi; bu oturumda saklanmadı.")); };
@@ -495,7 +508,7 @@ export default function App() {
         tab={t}
         cfg={cfg}
         focused={focusPane === p}
-        variables={vars}
+        variables={effVars}
         dictating={focusPane === p ? dictStatus : ""}
         onFocus={() => setFocusPane(p)}
         onReady={(e) => setEditors((m) => (m[p] === e ? m : { ...m, [p]: e }))}
@@ -558,7 +571,7 @@ export default function App() {
       {dlg && dlg.name === "manual" && <Manual close={dlgClose} />}
       {dlg && dlg.name === "comment" && ed && tab && <CommentDlg x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} close={dlgClose} />}
       {dlg && dlg.name === "about" && <Modal title="AkıllıWord hakkında" size="narrow" onClose={dlgClose}><div className="aw-note">Sürüm {VERSION}. Gerçek .docx okuyup yazan, sayfa düzenli, yapılandırma dosyasıyla özelleştirilebilir kelime işlemci.</div></Modal>}
-      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={vars} setVars={setVars} />}
+      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={effVars} setVars={setAllVars} />}
 
       {confirm && (
         <Modal title="Kaydedilmemiş değişiklikler" size="narrow" onClose={() => setConfirm(null)} footer={

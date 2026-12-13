@@ -92,6 +92,7 @@ export interface DocTab {
   format: "docx" | "html" | "txt" | "md";
   imported: boolean; // başka bir programdan içe aktarıldı (üzerine yazarken uyarı için)
   confirmedOverwrite?: boolean;
+  vars?: SmartVariable[]; // belgeye özel değişkenler
 }
 
 export interface SmartVariable {
@@ -99,6 +100,7 @@ export interface SmartVariable {
   text: string;
   json?: JNode[]; // biçimli içerik
   source?: string; // tablodan yüklendiyse kaynak adı
+  scope?: "global" | "doc"; // global: tüm belgelerde; doc: yalnızca bu belgede
 }
 
 export interface TextStylePreset {
