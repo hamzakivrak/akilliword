@@ -98,22 +98,39 @@ export function ColorGrid({ onPick, allowNone, noneLabel = "Otomatik / yok" }: {
 }
 
 export function Modal({ title, onClose, children, footer, size = "" }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; size?: "" | "wide" | "narrow" }) {
+  const [off, setOff] = useState({ x: 0, y: 0 });
+  const [mode, setMode] = useState<"" | "min" | "max">("");
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
   }, [onClose]);
+  const down = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest("button") || mode === "max") return;
+    drag.current = { x: e.clientX, y: e.clientY, ox: off.x, oy: off.y };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    setOff({ x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y });
+  };
+  const up = () => { drag.current = null; };
+  const maxStyle: React.CSSProperties = mode === "max" ? { width: "calc(100vw - 24px)", height: "calc(100vh - 24px)", maxHeight: "none", transform: "none" } : { transform: `translate(${off.x}px, ${off.y}px)` };
   return (
     <div className="aw-modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={"aw-modal " + size} role="dialog" aria-label={title}>
-        <div className="aw-mhead">
+      <div className={"aw-modal " + size + (mode === "min" ? " min" : "")} role="dialog" aria-label={title} style={maxStyle}>
+        <div className="aw-mhead" style={{ cursor: mode === "max" ? "default" : "move", touchAction: "none" }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={() => setMode(mode === "max" ? "" : "max")} title="Taşımak için başlıktan sürükleyin; çift tıklayınca büyütür/küçültür">
           <span>{title}</span>
-          <button className="aw-btn" onClick={onClose} aria-label="Kapat">
-            ✕
-          </button>
+          <span style={{ display: "flex", gap: 4 }}>
+            <button className="aw-btn" onClick={() => setMode(mode === "min" ? "" : "min")} aria-label="Küçült" title={mode === "min" ? "Geri yükle" : "Küçült"}>{mode === "min" ? "▢" : "—"}</button>
+            <button className="aw-btn" onClick={() => setMode(mode === "max" ? "" : "max")} aria-label="Büyüt" title={mode === "max" ? "Geri yükle" : "Ekranı kapla"}>{mode === "max" ? "❐" : "☐"}</button>
+            <button className="aw-btn" onClick={onClose} aria-label="Kapat">✕</button>
+          </span>
         </div>
-        <div className="aw-mbody">{children}</div>
-        {footer && <div className="aw-mfoot">{footer}</div>}
+        {mode !== "min" && <div className="aw-mbody">{children}</div>}
+        {mode !== "min" && footer && <div className="aw-mfoot">{footer}</div>}
       </div>
     </div>
   );

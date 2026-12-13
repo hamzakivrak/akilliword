@@ -396,6 +396,13 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
       </div>
       <Field label="Kaydedince belgedeki eski değerleri yenisiyle değiştir" inline><input type="checkbox" checked={syncDoc} onChange={(ev) => setSyncDoc(ev.target.checked)} /></Field>
       {tbl && <div className="aw-note">İlk satır başlık sayılır: her sütun başlığı <b>@@başlık</b> değişkeni olur (boşluklar _ olur). Kayıt seçip tekrar atayınca değerler değişir.</div>}
+      <div className="aw-row">
+        <button className="aw-secondary" style={{ color: "var(--danger)" }} disabled={!list.length && !vars.length} onClick={() => {
+          if (window.confirm(`Tüm değişkenler (${Math.max(list.length, vars.length)} adet; genel ve bu belgeye özel) silinsin mi? Bu işlem geri alınamaz.`)) {
+            setList([]); setVars([]); x.toast("Tüm değişkenler temizlendi");
+          }
+        }}>Tüm değişkenleri temizle…</button>
+      </div>
       <div className="aw-row"><b>Kapsam:</b>
         <label><input type="radio" checked={scope === "global"} onChange={() => setScope("global")} /> Genel (tüm belgeler)</label>
         <label><input type="radio" checked={scope === "doc"} onChange={() => setScope("doc")} /> Yalnız bu belge</label></div>
