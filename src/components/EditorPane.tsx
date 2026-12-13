@@ -23,6 +23,7 @@ export interface PaneProps {
   onDirty: (tabId: string) => void;
   onTick: () => void;
   onContext: (x: number, y: number) => void;
+  onListProps?: () => void;
   onRegion: (kind: "header" | "footer" | "first") => void;
   onTableMenu: (x: number, y: number) => void;
   onPage: (tabId: string, patch: Partial<PageSettings>) => void;
@@ -153,7 +154,17 @@ export default function EditorPane(props: PaneProps) {
       content: tab.doc as any,
       editorProps: {
         attributes: { spellcheck: "true", lang: "tr", autocapitalize: "sentences" },
-        handleClick: (_v, _pos, ev) => {
+        handleClick: (view, _pos, ev) => {
+          // liste numarasına / işaretine tıklama: liste ayarları
+          const liEl = (ev.target as HTMLElement)?.closest?.("li") as HTMLElement | null;
+          if (liEl && (ev as MouseEvent).detail >= 1 && (ev as MouseEvent).clientX < liEl.getBoundingClientRect().left - 2 && (ev as MouseEvent).clientX > liEl.getBoundingClientRect().left - 60) {
+            try {
+              const p = view.posAtDOM(liEl, 0) + 1;
+              view.dispatch(view.state.tr.setSelection((view.state.selection.constructor as any).near(view.state.doc.resolve(p))));
+              propsRef.current.onListProps?.();
+              return true;
+            } catch { /* yok say */ }
+          }
           const el = (ev.target as HTMLElement)?.closest?.(".aw-comment") as HTMLElement | null;
           if (el?.dataset.commentId) propsRef.current.onCommentClick(el.dataset.commentId);
           return false;

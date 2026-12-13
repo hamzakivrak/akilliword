@@ -5,6 +5,8 @@ import { Field, Modal, NumberIn, Seg, ColorGrid, Dropdown } from "./ui";
 import { PAGE_SIZES, pageDims, uid } from "../lib/units";
 import { loadImageFile } from "../lib/imageUtil";
 import { activeCell, setAllCells } from "../editor/tables";
+import { deleteVersion, DocVersion, listVersions, saveVersion } from "../lib/versions";
+import { LIST_STYLES } from "../editor/basic";
 import { captureStyle, selectedText } from "../editor/commands";
 import { countWords } from "../state";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -223,6 +225,55 @@ function ParagraphDlg({ x, close }: DlgProps) {
   );
 }
 
+function ListProps({ x, close }: DlgProps) {
+  const e = x.ed;
+  const ordered = e.isActive("orderedList");
+  const attrs = e.getAttributes(ordered ? "orderedList" : "bulletList");
+  const kind = ordered ? "ordered" : "bullet";
+  const [style, setStyle] = useState<string>(attrs.listStyle || (ordered ? "decimal" : "disc"));
+  const [start, setStart] = useState<number>(Number(attrs.start) || 1);
+  const opts = LIST_STYLES.filter((l) => l.kind === kind);
+  return (
+    <Modal title="Liste ayarları" size="narrow" onClose={close} footer={<Foot close={close} ok={() => { e.chain().focus().setListStyle(style, kind).run(); if (ordered) e.commands.setListStart(start); close(); }} />}>
+      <Field label="Numara / işaret biçimi">
+        <select className="aw-in" value={style} onChange={(ev) => setStyle(ev.target.value)}>{opts.map((l) => <option key={l.id} value={l.id}>{l.sample} {l.label}</option>)}</select>
+      </Field>
+      {ordered && <Field label="Şu değerden başlasın"><NumberIn value={start} min={0} onChange={setStart} /></Field>}
+      {ordered && (
+        <div className="aw-row">
+          <button className="aw-secondary" onClick={() => { e.commands.restartNumbering(); close(); }}>1'den yeniden başlat</button>
+          <button className="aw-secondary" onClick={() => { e.commands.continueNumbering(1); close(); }}>Önceki listeden devam et</button>
+        </div>
+      )}
+      <div className="aw-note">Liste numarasına (veya işaretine) tıklayarak bu pencereyi açabilirsiniz. Word'den gelen listeler de buradan düzenlenir.</div>
+    </Modal>
+  );
+}
+function VersionsDlg({ x, close }: DlgProps) {
+  const [list, setList] = useState<DocVersion[]>([]);
+  const [label, setLabel] = useState("");
+  const title = x.tab!.title;
+  const reload = () => listVersions(title).then(setList);
+  useEffect(() => { reload(); /* eslint-disable-next-line */ }, []);
+  const doc = () => x.ed.getJSON();
+  return (
+    <Modal title="Sürümler" size="wide" onClose={close} footer={<Foot close={close} />}>
+      <div className="aw-note">Her kaydetmede otomatik sürüm alınır (son 30). Önemli aşamaları adlandırarak saklayın; bir sürümü açınca yeni sekmede açılır, mevcut belgeniz değişmez.</div>
+      <div className="aw-row">
+        <input className="aw-in" placeholder="Sürüm adı (ör. Teslim öncesi)" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <button className="aw-primary" onClick={async () => { await saveVersion(x.tab!, doc(), label.trim() || "Elle kaydedilen", false); setLabel(""); reload(); x.toast("Sürüm kaydedildi"); }}>Sürüm kaydet</button>
+      </div>
+      <div className="aw-list">
+        {list.map((v) => (
+          <div key={v.id}><b style={{ minWidth: 150 }}>{new Date(v.at).toLocaleString("tr-TR")}</b><span style={{ flex: 1 }}>{v.label}{v.auto ? " (otomatik)" : ""}</span>
+            <button className="aw-secondary" onClick={() => { window.dispatchEvent(new CustomEvent("aw-open-version", { detail: { title: title.replace(/(\.[^.]+)?$/, "") + " (sürüm " + new Date(v.at).toLocaleDateString("tr-TR") + ").docx", doc: v.doc, page: v.page, baseFont: v.baseFont, baseSize: v.baseSize } })); close(); }}>Aç</button>
+            <button className="aw-secondary" onClick={async () => { await deleteVersion(title, v.id); reload(); }}>Sil</button></div>
+        ))}
+        {!list.length && <div className="aw-note">Bu belge için kayıtlı sürüm yok.</div>}
+      </div>
+    </Modal>
+  );
+}
 function ListStart({ x, close }: DlgProps) {
   const [n, setN] = useState(1);
   return <Modal title="Liste başlangıç değeri" size="narrow" onClose={close} footer={<Foot close={close} ok={() => { x.ed.chain().focus().setListStart(n).run(); close(); }} />}><Field label="Numara şu değerden başlasın"><NumberIn value={n} min={0} onChange={setN} /></Field></Modal>;
@@ -510,7 +561,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;

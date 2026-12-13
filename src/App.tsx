@@ -5,6 +5,7 @@ import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/st
 import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
 import { startDictation } from "./lib/dictation";
 import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
+import { saveVersion } from "./lib/versions";
 import { regionToPrint } from "./lib/printRegion";
 import { isDirty, newTab } from "./state";
 import type { Ctx } from "./components/ctx";
@@ -276,6 +277,17 @@ export default function App() {
     })();
     // eslint-disable-next-line
   }, []);
+  useEffect(() => {
+    const h = (ev: any) => {
+      const v = ev.detail;
+      const t = newTab(cfg, { title: v.title, doc: v.doc, format: "docx", comments: [], imported: false, page: v.page, baseFont: v.baseFont, baseSize: v.baseSize });
+      addTab(t);
+      toast("Sürüm yeni sekmede açıldı");
+    };
+    window.addEventListener("aw-open-version", h);
+    return () => window.removeEventListener("aw-open-version", h);
+    // eslint-disable-next-line
+  });
   const doOpen = async () => { try { await openFiles(await pickFiles()); } catch (e: any) { toast("Açılamadı: " + (e?.message || e)); } };
 
   // ---- kaydetme ----
@@ -307,6 +319,7 @@ export default function App() {
       if (!r) return false;
       handles.current[t.id] = { handle: r.handle, path: r.path };
       updateTabById(t.id, { title: r.name, format: fmt as any, savedRev: t.rev, imported: false, confirmedOverwrite: true });
+      saveVersion({ ...t, title: r.name }, doc, "Kayıt", true);
       toast("Kaydedildi: " + r.name);
       return true;
     } catch (er: any) {
@@ -534,6 +547,7 @@ export default function App() {
         onDirty={onDirty}
         onTick={() => setTick((n) => n + 1)}
         onContext={(x, y) => { setFocusPane(p); setCtxSub(""); setCtxMenu({ x, y }); }}
+        onListProps={() => setDlg({ name: "listProps" })}
         onRegion={(kind) => setDlg({ name: "regionEdit", props: { kind } })}
         onTableMenu={(x, y) => setTblMenu({ x, y })}
         onPage={(id, patch) => { const tt = tabById(id); if (tt) updateTabById(id, { page: { ...tt.page, ...patch } }, true); }}
