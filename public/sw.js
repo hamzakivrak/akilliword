@@ -1,6 +1,6 @@
 /* AkıllıWord servis çalışanı: çevrimdışı çalışma + yeni sürümü fark edip bildirme.
    Strateji: gezinme isteklerinde ağ-öncelikli (güncel sürüm gelsin), diğerlerinde önbellek-öncelikli. */
-const CACHE = "akilliword-v2";
+const CACHE = "akilliword-v3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
