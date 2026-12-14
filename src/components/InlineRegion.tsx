@@ -53,7 +53,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
   return (
     <div className="aw-inline-region" ref={innerRef} style={{ fontSize: fs + "pt", color: region.color || undefined }}>
       <div className="aw-inline-edwrap"><EditorContent editor={ed} /></div>
-      <div className="aw-ir-bar" onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== "INPUT") e.preventDefault(); }}>
+      <div className={"aw-ir-bar" + (kind === "footer" ? " up" : "")} onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== "INPUT") e.preventDefault(); }}>
         {B("K", () => chain().toggleBold().run(), "Kalın", ed.isActive("bold"))}
         {B("İ", () => chain().toggleItalic().run(), "İtalik", ed.isActive("italic"))}
         {B("A̲", () => chain().toggleUnderline().run(), "Altı çizili", ed.isActive("underline"))}

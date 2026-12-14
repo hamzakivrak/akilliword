@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Ctx } from "./ctx";
-import type { CondRule, PageSettings, Region, SmartVariable } from "../types";
+import type { CondRule, DbTable, PageSettings, Region, SmartVariable } from "../types";
 import { Field, Modal, NumberIn, Seg, ColorGrid, Dropdown } from "./ui";
 import { PAGE_SIZES, pageDims, uid } from "../lib/units";
 import { loadImageFile } from "../lib/imageUtil";
@@ -22,6 +22,8 @@ export interface DlgProps {
   close: () => void;
   vars: SmartVariable[];
   setVars: (v: SmartVariable[]) => void;
+  db?: DbTable | null;
+  setDb?: (d: DbTable | null) => void;
 }
 
 const Foot = ({ close, ok, okLabel = "Tamam" }: { close: () => void; ok?: () => void; okLabel?: string }) => (
@@ -329,32 +331,38 @@ function LinkDlg({ x, close }: DlgProps) {
 }
 
 // ---------------- Değişkenler ----------------
-function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
+function VarsDlg({ x, props, close, vars, setVars, db, setDb }: DlgProps) {
   const e = x.ed;
   const sel = props?.fromSelection ? selectedText(e) : "";
   const [key, setKey] = useState("");
   const [text, setText] = useState(sel);
   const [list, setList] = useState<SmartVariable[]>(vars);
   const [useJson, setUseJson] = useState(!!sel);
-  const [tbl, setTbl] = useState<{ name: string; rows: string[][] } | null>(null);
-  const [rec, setRec] = useState(0);
+  const [dbL, setDbL] = useState<DbTable | null>(db || null);
+  const [dbQ, setDbQ] = useState("");
   const [syncDoc, setSyncDoc] = useState(true);
-  const [scope, setScope] = useState<"global" | "doc">("global");
+  // varsayılan: yalnız bu belge (yerel); kullanıcı isterse genel seçer
+  const [scope, setScope] = useState<"global" | "doc">("doc");
   const fileRef = useRef<HTMLInputElement>(null);
+  const recVars = (d: DbTable): SmartVariable[] => {
+    const head = d.rows[0], row = d.rows[d.rec + 1] || [];
+    const fresh: SmartVariable[] = [];
+    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: "db:" + d.name, scope: d.scope }); });
+    return fresh;
+  };
+  /** Seçili kaydın değerlerini değişkenlere uygular (önceki veritabanı değişkenlerinin yerine). */
+  const useRec = (d: DbTable) => {
+    const fresh = recVars(d);
+    const keys = new Set(fresh.map((v) => v.key));
+    setList((cur) => [...cur.filter((v) => !(keys.has(v.key) || (v.source || "").startsWith("db:"))), ...fresh]);
+    setDbL(d);
+  };
   const loadTbl = async (f: File) => {
     try {
       const rows = await readTableFile(f);
       if (rows.length < 2) { x.toast("Tabloda başlık + en az bir veri satırı olmalı"); return; }
-      setTbl({ name: f.name, rows }); setRec(0);
+      useRec({ name: f.name, rows, rec: 0, scope });
     } catch { x.toast("Dosya okunamadı"); }
-  };
-  const applyRec = () => {
-    if (!tbl) return;
-    const head = tbl.rows[0], row = tbl.rows[rec + 1] || [];
-    const fresh: SmartVariable[] = [];
-    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: tbl.name, scope }); });
-    const keys = new Set(fresh.map((v) => v.key));
-    setList([...list.filter((v) => !(keys.has(v.key) || v.source === tbl.name)), ...fresh]);
   };
   const add = () => {
     let k = key.trim();
@@ -386,16 +394,29 @@ function VarsDlg({ x, props, close, vars, setVars }: DlgProps) {
           if (found.length) { e.view.dispatch(tr); x.toast(found.length + " yerde değer güncellendi"); }
         }
       }
-      setVars(list); close();
+      setVars(list); setDb?.(dbL); close();
     }} okLabel="Kaydet" />}>
       <div className="aw-note">Metin içinde <b>@@anahtar</b> yazıp boşluk, noktalama veya Enter/Tab'a basınca karşılığı yerleşir. <b>@@</b> yazınca öneri listesi açılır; tablo anahtar kelimeleri de burada görünür.</div>
+      <div className="aw-note"><b>Veritabanı:</b> Excel/CSV yükleyin — ilk satır başlıklar (her biri bir <b>@@değişken</b> olur), sonraki her satır bir kayıttır (ör. her işyeri unvanı). Aşağıdan kaydı seçtiğinizde <b>@@</b> ile çağrılan tüm bilgiler o kayda göre gelir.</div>
       <div className="aw-row">
         <input ref={fileRef} type="file" accept=".xlsx,.csv,.tsv,.txt" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) loadTbl(f); ev.target.value = ""; }} />
-        <button className="aw-secondary" onClick={() => fileRef.current?.click()}>Tablodan yükle (xlsx/csv)…</button>
-        {tbl && <><select className="aw-in" value={rec} onChange={(ev) => setRec(Number(ev.target.value))}>{tbl.rows.slice(1).map((r, i) => <option key={i} value={i}>{i + 1}. {(r[1] || r[0] || "").slice(0, 40)}</option>)}</select><button className="aw-primary" onClick={applyRec}>Bu kaydı değişkenlere ata</button></>}
+        <button className="aw-secondary" onClick={() => fileRef.current?.click()}>Veritabanı yükle (xlsx/csv)…</button>
+        {dbL && <><span className="aw-note">{dbL.name} · {dbL.rows.length - 1} kayıt · {dbL.scope === "doc" ? "bu belge" : "genel"}</span>
+          <button className="aw-secondary" onClick={() => setDbL(null)}>Kaldır</button></>}
       </div>
+      {dbL && (
+        <div className="aw-row" style={{ flexWrap: "wrap" }}>
+          <input className="aw-in" placeholder="Kayıt ara…" value={dbQ} onChange={(ev) => setDbQ(ev.target.value)} style={{ maxWidth: 160 }} />
+          <select className="aw-in" style={{ flex: 1, minWidth: 220 }} value={dbL.rec} onChange={(ev) => useRec({ ...dbL, rec: Number(ev.target.value) })}>
+            {dbL.rows.slice(1).map((r, i) => ({ r, i })).filter(({ r }) => !dbQ.trim() || r.join(" ").toLocaleLowerCase("tr").includes(dbQ.trim().toLocaleLowerCase("tr"))).map(({ r, i }) => <option key={i} value={i}>{i + 1}. {r.filter(Boolean).slice(0, 2).join(" — ").slice(0, 70)}</option>)}
+          </select>
+          <button className="aw-secondary" disabled={dbL.rec <= 0} onClick={() => useRec({ ...dbL, rec: dbL.rec - 1 })}>◀</button>
+          <button className="aw-secondary" disabled={dbL.rec >= dbL.rows.length - 2} onClick={() => useRec({ ...dbL, rec: dbL.rec + 1 })}>▶</button>
+          <label title="Veritabanının kapsamı"><input type="radio" checked={dbL.scope === "doc"} onChange={() => useRec({ ...dbL, scope: "doc" })} /> Bu belge</label>
+          <label><input type="radio" checked={dbL.scope === "global"} onChange={() => useRec({ ...dbL, scope: "global" })} /> Genel</label>
+        </div>
+      )}
       <Field label="Kaydedince belgedeki eski değerleri yenisiyle değiştir" inline><input type="checkbox" checked={syncDoc} onChange={(ev) => setSyncDoc(ev.target.checked)} /></Field>
-      {tbl && <div className="aw-note">İlk satır başlık sayılır: her sütun başlığı <b>@@başlık</b> değişkeni olur (boşluklar _ olur). Kayıt seçip tekrar atayınca değerler değişir.</div>}
       <div className="aw-row">
         <button className="aw-secondary" style={{ color: "var(--danger)" }} disabled={!list.length && !vars.length} onClick={() => {
           if (window.confirm(`Tüm değişkenler (${Math.max(list.length, vars.length)} adet; genel ve bu belgeye özel) silinsin mi? Bu işlem geri alınamaz.`)) {

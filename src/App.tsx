@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApiKeyEntry, DocTab, PageSettings, SmartVariable, SplitMode, TextStylePreset } from "./types";
+import type { ApiKeyEntry, DocTab, PageSettings, SmartVariable, SplitMode, TextStylePreset, DbTable } from "./types";
 import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, saveLocalConfig } from "./lib/config";
 import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/storage";
 import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
@@ -169,6 +169,11 @@ export default function App() {
   useEffect(() => { if (cfg.remoteConfigUrl) fetchRemoteConfig(cfg.remoteConfigUrl).then((r) => r.ok && r.changed && toast("Yapılandırma güncellendi — yeniden başlatınca uygulanır.")); /* eslint-disable-next-line */ }, []);
 
   const setVars = (v: SmartVariable[]) => { setVarsState(v); ls.set("aw.vars", v); };
+  const [dbGlobal, setDbGlobalState] = useState<DbTable | null>(() => { try { return ls.get("aw.db", null); } catch { return null; } });
+  const effDb: DbTable | null = tab?.db || dbGlobal;
+  const setDb = (d: DbTable | null) => {
+    try { if (d && d.scope === "global") { setDbGlobalState(d); ls.set("aw.db", d); if (tab?.db) updateTabById(tab.id, { db: undefined }, true); } else if (!d) { setDbGlobalState(null); ls.set("aw.db", null); if (tab) updateTabById(tab.id, { db: undefined }, true); } else if (tab) { updateTabById(tab.id, { db: d }, true); } } catch { /* depolama dolu */ }
+  };
   // etkin değişkenler: belgeye özel olanlar, aynı anahtarlı genel olanın önüne geçer
   const docVars = tab?.vars || [];
   const effVars: SmartVariable[] = [
@@ -653,7 +658,7 @@ export default function App() {
       {dlg && dlg.name === "manual" && <Manual close={dlgClose} />}
       {dlg && dlg.name === "comment" && ed && tab && <CommentDlg x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} close={dlgClose} />}
       {dlg && dlg.name === "about" && <Modal title="AkıllıWord hakkında" size="narrow" onClose={dlgClose}><div className="aw-note">Sürüm {VERSION}. Gerçek .docx okuyup yazan, sayfa düzenli, yapılandırma dosyasıyla özelleştirilebilir kelime işlemci.</div></Modal>}
-      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={effVars} setVars={setAllVars} />}
+      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={effVars} setVars={setAllVars} db={effDb} setDb={setDb} />}
 
       {confirm && (
         <Modal title="Kaydedilmemiş değişiklikler" size="narrow" onClose={() => setConfirm(null)} footer={

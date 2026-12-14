@@ -315,7 +315,7 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-region-edit .ProseMirror p { margin: 0; }
 .aw-region-edit .ProseMirror table { margin: 0; }
 
-.aw-inline-region { position: relative; outline: 2px solid #2563eb; background: #fff; min-height: 24px; z-index: 30; }
+.aw-inline-region { pointer-events: auto; position: relative; outline: 2px solid #2563eb; background: #fff; min-height: 24px; z-index: 30; }
 .aw-inline-region .ProseMirror { outline: none; min-height: 22px; }
 .aw-inline-region .ProseMirror p { margin: 0; }
 .aw-inline-region .ProseMirror table { margin: 0; }
@@ -329,3 +329,6 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-modal.min { resize: none; min-height: 0; max-height: none; width: min(360px, 100%); }
 .aw-modal .aw-mbody { min-height: 0; overflow: auto; flex: 1 1 auto; }
 .aw-mhead { user-select: none; }
+
+.aw-ir-bar.up { top: auto; bottom: 100%; border-radius: 6px 6px 0 0; }
+.aw-ir-bar { pointer-events: auto; }

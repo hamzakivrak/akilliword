@@ -104,6 +104,15 @@ export interface DocTab {
   imported: boolean; // başka bir programdan içe aktarıldı (üzerine yazarken uyarı için)
   confirmedOverwrite?: boolean;
   vars?: SmartVariable[]; // belgeye özel değişkenler
+  db?: DbTable; // belgeye özel veritabanı (tablo + seçili kayıt)
+}
+
+/** Yüklenen tablo: ilk satır başlıklar (değişken adları), diğer satırlar kayıtlar (ör. işyeri unvanları). */
+export interface DbTable {
+  name: string;
+  rows: string[][];
+  rec: number; // seçili kayıt (rows[rec+1])
+  scope: "global" | "doc";
 }
 
 export interface SmartVariable {
