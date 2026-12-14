@@ -40,6 +40,8 @@ export interface PageNumbering {
 }
 
 export interface PageSettings {
+  exactTop?: boolean; // üst boşluk tam bu değer (üst bilgi taşsa da gövde buradan başlar)
+  exactBottom?: boolean;
   size: "A4" | "A3" | "A5" | "Letter" | "Legal";
   orientation: "portrait" | "landscape";
   margins: { top: number; bottom: number; left: number; right: number }; // cm

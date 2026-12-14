@@ -2,13 +2,21 @@ import type { DocTab } from "./types";
 import type { FullConfig } from "./lib/config";
 import { defaultPageSettings, uid } from "./lib/units";
 
-let counter = 1;
+/** Açık sekme adlarını veren sağlayıcı (App kurar). Yeni belge adı, kullanılmayan en küçük numarayı alır. */
+export const openTitles = { get: (): string[] => [] as string[] };
+function lowestFreeNo(): number {
+  const used = new Set<number>();
+  for (const t of openTitles.get()) { const m = /^Belge\s?(\d+)\./i.exec(t); if (m) used.add(Number(m[1])); }
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
 
 export function newTab(cfg: FullConfig, partial: Partial<DocTab> = {}): DocTab {
   const now = Date.now();
   return {
     id: uid("tab"),
-    title: `Belge${counter++}.docx`,
+    title: `Belge${lowestFreeNo()}.docx`,
     doc: { type: "doc", content: [{ type: "paragraph" }] },
     rev: 0,
     savedRev: 0,

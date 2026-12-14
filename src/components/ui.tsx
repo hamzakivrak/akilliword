@@ -181,3 +181,32 @@ export function Ic({ d, size = 16 }: { d: string; size?: number }) {
     </svg>
   );
 }
+
+/** Yana açılan alt menü (bağlam menüsü): satırın sağında sabit konumlu bir panel açar. */
+export function Flyout({ label, open, onOpen, children }: { label: React.ReactNode; open: boolean; onOpen: () => void; children: React.ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const fly = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useEffect(() => {
+    if (!open || !row.current) { setPos(null); return; }
+    const r = row.current.getBoundingClientRect();
+    const f = fly.current?.getBoundingClientRect();
+    const w = f?.width || 260, h = f?.height || 200;
+    let left = r.right + 2;
+    if (left + w > window.innerWidth - 4) left = Math.max(4, r.left - w - 2);
+    const top = Math.max(4, Math.min(r.top, window.innerHeight - h - 4));
+    setPos({ left, top });
+  }, [open, children]);
+  return (
+    <div ref={row} onMouseEnter={onOpen}>
+      <button type="button" className={"aw-mi" + (open ? " hl" : "")} onMouseDown={(e) => e.preventDefault()} onClick={onOpen}>
+        <span>{label}</span><span className="k">▸</span>
+      </button>
+      {open && (
+        <div ref={fly} className="aw-pop aw-fly" style={{ position: "fixed", left: pos?.left ?? -9999, top: pos?.top ?? 0, zIndex: 1001 }} onMouseDown={(e) => e.stopPropagation()}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}

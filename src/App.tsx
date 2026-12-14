@@ -8,14 +8,14 @@ import { startDictation } from "./lib/dictation";
 import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
 import { saveVersion } from "./lib/versions";
 import { regionToPrint } from "./lib/printRegion";
-import { isDirty, newTab } from "./state";
+import { isDirty, newTab, openTitles } from "./state";
 import type { Ctx } from "./components/ctx";
 import EditorPane from "./components/EditorPane";
 import Ribbon, { renderItem } from "./components/Ribbon";
 import Dialogs from "./components/Dialogs";
 import FileMenu from "./components/FileMenu";
 import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components/Panels";
-import { MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
+import { Flyout, MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
 import { acceptAll, rejectAll } from "./editor/review";
 import { applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
 import { currentTable, setAllCells } from "./editor/tables";
@@ -457,6 +457,7 @@ export default function App() {
   // ---- otomatik kayıt / kurtarma ----
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  openTitles.get = () => tabsRef.current.map((t) => t.title);
   const edRef = useRef(editors);
   edRef.current = editors;
   const snapshot = async () => {
@@ -538,15 +539,17 @@ export default function App() {
       paragraph: (<>{row(["align-left", "align-center", "align-right", "align-justify", "bullet-menu", "number-menu"])}<Sep /></>),
       styles: (
         <>
-          <MenuItem label={"Stiller " + (ctxSub === "styles" ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "styles" ? "" : "styles")} />
-          {ctxSub === "styles" && <StyleGalleryBody e={e} presets={[...cfg.stylePresets, ...userStyles]} userIds={new Set(userStyles.map((u) => u.id))} onDone={close} onSave={() => { close(); setDlg({ name: "saveStyle" }); }} />}
+          <Flyout label="Stiller" open={ctxSub === "styles"} onOpen={() => setCtxSub("styles")}>
+            <StyleGalleryBody e={e} presets={[...cfg.stylePresets, ...userStyles]} userIds={new Set(userStyles.map((u) => u.id))} onDone={close} onSave={() => { close(); setDlg({ name: "saveStyle" }); }} />
+          </Flyout>
           <Sep />
         </>
       ),
       table: currentTable(e.state) ? (
         <>
-          <MenuItem label={"Tablo " + (ctxSub === "table" ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "table" ? "" : "table")} />
-          {ctxSub === "table" && tableOpsFor(e).map((o) => <MenuItem key={o.id} label={o.label} danger={o.danger} onClick={() => { close(); o.run(); }} />)}
+          <Flyout label="Tablo" open={ctxSub === "table"} onOpen={() => setCtxSub("table")}>
+            <div style={{ maxHeight: "70vh", overflowY: "auto" }}>{tableOpsFor(e).map((o) => <React.Fragment key={o.id}>{o.sep && <Sep />}<MenuItem label={o.label} danger={o.danger} onClick={() => { close(); o.run(); }} /></React.Fragment>)}</div>
+          </Flyout>
           <Sep />
         </>
       ) : null,
@@ -560,19 +563,16 @@ export default function App() {
       <>
         <Sep />
         {cfg.ribbon.map((rt) => (
-          <React.Fragment key={rt.id}>
-            <MenuItem label={rt.label + " " + (ctxSub === "rb:" + rt.id ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "rb:" + rt.id ? "" : "rb:" + rt.id)} />
-            {ctxSub === "rb:" + rt.id && (
-              <div style={{ maxWidth: 380, padding: "2px 6px 6px" }}>
-                {rt.groups.map((g) => (
-                  <div key={g.label}>
-                    <div className="aw-mh">{g.label}</div>
-                    <div className="aw-row" style={{ gap: 2, flexWrap: "wrap" }}>{g.items.map((i) => <React.Fragment key={i}>{renderItem(i, ctx)}</React.Fragment>)}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </React.Fragment>
+          <Flyout key={rt.id} label={rt.label} open={ctxSub === "rb:" + rt.id} onOpen={() => setCtxSub("rb:" + rt.id)}>
+            <div style={{ maxWidth: 400, maxHeight: "70vh", overflowY: "auto", padding: "2px 6px 6px" }}>
+              {rt.groups.map((g) => (
+                <div key={g.label}>
+                  <div className="aw-mh">{g.label}</div>
+                  <div className="aw-row" style={{ gap: 2, flexWrap: "wrap" }}>{g.items.map((i) => <React.Fragment key={i}>{renderItem(i, ctx)}</React.Fragment>)}</div>
+                </div>
+              ))}
+            </div>
+          </Flyout>
         ))}
       </>
     );

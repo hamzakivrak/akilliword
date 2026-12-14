@@ -6,12 +6,26 @@ import { loadImageFile } from "../lib/imageUtil";
 import type { Region, RegionPages } from "../types";
 import { REGION_PAGES } from "../lib/regionPages";
 
+/** Yazarken ara değerleri ("1." , "-") bozmayan sayı alanı: yerel metin tutar, geçerli sayıda dışarı bildirir. */
+function NumField({ value, onChange, width = 54, step = 0.25, min }: { value: number; onChange: (v: number) => void; width?: number; step?: number; min?: number }) {
+  const [txt, setTxt] = useState(String(value));
+  const [focus, setFocus] = useState(false);
+  useEffect(() => { if (!focus) setTxt(String(value)); }, [value, focus]);
+  return (
+    <input type="text" inputMode="decimal" style={{ width }} value={txt} data-step={step} data-min={min}
+      onFocus={() => setFocus(true)} onBlur={() => { setFocus(false); setTxt(String(value)); }}
+      onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const v = Math.round((value + (e.key === "ArrowUp" ? step : -step)) * 100) / 100; onChange(min !== undefined ? Math.max(min, v) : v); } }}
+      onChange={(e) => { setTxt(e.target.value); const v = parseFloat(e.target.value.replace(",", ".")); if (Number.isFinite(v)) onChange(v); }} />
+  );
+}
+
 /** Üst bilgi / alt bilgi / antet: sayfanın üzerinde, yerinde düzenleme. */
-export default function InlineRegion({ region, kind, showFirstToggle, diffFirst, onSave, onCancel, onDialog, innerRef }: {
+export default function InlineRegion({ region, kind, showFirstToggle, diffFirst, scale = 1, onSave, onCancel, onDialog, innerRef }: {
   region: Region;
   kind: "header" | "first" | "footer";
   showFirstToggle: boolean;
   diffFirst: boolean;
+  scale?: number;
   onSave: (r: Region, diffFirst: boolean) => void;
   onCancel: () => void;
   onDialog: () => void;
@@ -24,6 +38,18 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
   const putImage = async (f: File) => {
     const img = await loadImageFile(f, 1400);
     edRef.current?.chain().focus().setImage({ src: img.src, width: Math.min(img.width, 140) } as any).run();
+    selectPrevImage();
+  };
+  /** Eklenen resmi seçili yap: köşe tutamaçları hemen görünsün, Delete ile silinsin. */
+  const selectPrevImage = () => {
+    const e = edRef.current;
+    if (!e) return;
+    const { state, view } = e;
+    const { from } = state.selection;
+    const n = state.doc.nodeAt(from - 1);
+    if (n && n.type.name === "image") {
+      import("@tiptap/pm/state").then(({ NodeSelection }) => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, from - 1))));
+    }
   };
   const [, setTick] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -47,6 +73,9 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     },
   });
   edRef.current = ed;
+  // resim köşe tutamaçları sayfa ölçeğini buradan okur (sayfalama eklentisi bu düzenleyicide yok)
+  if (ed) (ed.storage as any).pagination = { layout: { scale } };
+  const [tblForm, setTblForm] = useState<{ r: number; c: number } | null>(null);
   useEffect(() => {
     if (!ed) return;
     const f = () => setTick((n) => n + 1);
@@ -69,11 +98,12 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     if (!f) return;
     const img = await loadImageFile(f, 1400);
     chain().setImage({ src: img.src, width: Math.min(img.width, 140) } as any).run();
+    selectPrevImage();
   };
   return (
     <div className="aw-inline-region" ref={innerRef} style={{ fontSize: fs + "pt", color: region.color || undefined }}>
       <div className="aw-inline-edwrap"><EditorContent editor={ed} /></div>
-      <div className={"aw-ir-bar" + (kind === "footer" ? " up" : "")} onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== "INPUT") e.preventDefault(); }}>
+      <div className={"aw-ir-bar" + (kind === "footer" ? " up" : "")} onMouseDown={(e) => { if (!["INPUT", "SELECT", "OPTION", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) e.preventDefault(); }}>
         {B("K", () => chain().toggleBold().run(), "Kalın", ed.isActive("bold"))}
         {B("İ", () => chain().toggleItalic().run(), "İtalik", ed.isActive("italic"))}
         {B("A̲", () => chain().toggleUnderline().run(), "Altı çizili", ed.isActive("underline"))}
@@ -83,17 +113,17 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
         {B("☰", () => chain().setTextAlign("justify").run(), "İki yana")}
         {B("⇥", () => (ed.commands as any).changeIndent(0.5), "0,5 cm içeri")}
         {B("⇤", () => (ed.commands as any).changeIndent(-0.5), "0,5 cm geri")}
-        <label title="Satır girintisi (cm)">girinti <input type="number" step={0.25} min={0} style={{ width: 54 }} value={attr("indent")} onChange={(e) => (ed.commands as any).setIndent(parseFloat(e.target.value) || 0)} /></label>
-        <label title="İlk satır (cm)">ilk satır <input type="number" step={0.25} style={{ width: 54 }} value={attr("firstLine")} onChange={(e) => (ed.commands as any).setFirstLine(parseFloat(e.target.value) || 0)} /></label>
+        <label title="Satır girintisi (cm)">girinti <NumField min={0} value={attr("indent")} onChange={(v) => (ed.commands as any).setIndent(v)} /></label>
+        <label title="İlk satır (cm)">ilk satır <NumField value={attr("firstLine")} onChange={(v) => (ed.commands as any).setFirstLine(v)} /></label>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { upImg(e.target.files?.[0]); e.target.value = ""; }} />
         {B("🖼", () => fileRef.current?.click(), "Resim ekle")}
         {ed.isActive("image") && (
-          <label title="Resim genişliği (px)">resim <input type="number" min={16} style={{ width: 58 }} value={Number(ed.getAttributes("image").width) || 100} onChange={(e) => chain().updateAttributes("image", { width: parseFloat(e.target.value) || 100, height: null }).run()} /></label>
+          <label title="Resim genişliği (px)">resim <NumField width={58} step={5} min={16} value={Number(ed.getAttributes("image").width) || 100} onChange={(v) => chain().updateAttributes("image", { width: Math.max(16, v), height: null }).run()} /></label>
         )}
         {B("▦", () => chain().insertTable({ rows: 1, cols: 3, withHeaderRow: false }).run(), "Tablo ekle (1×3)")}
         {B("{sayfa}", () => chain().insertContent("{sayfa}").run(), "Sayfa numarası")}
         {B("{toplam}", () => chain().insertContent("{toplam}").run(), "Toplam sayfa")}
-        <label title="Yazı boyutu (pt)">pt <input type="number" min={6} max={40} style={{ width: 48 }} value={fs} onChange={(e) => setFs(parseFloat(e.target.value) || 10)} /></label>
+        <label title="Yazı boyutu (pt)">pt <NumField width={48} step={1} min={6} value={fs} onChange={(v) => setFs(Math.min(40, Math.max(6, v)))} /></label>
         {kind !== "first" && <label title="Bu üst/alt bilgi hangi sayfalarda görünsün">sayfalar <select value={pg} onChange={(e) => setPg(e.target.value as RegionPages)} style={{ fontSize: 12 }}>{REGION_PAGES.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>}
         {showFirstToggle && <label title="İlk sayfada farklı antet"><input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /> ilk sayfa farklı</label>}
         <span style={{ flex: 1 }} />

@@ -898,8 +898,9 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
               : {}),
             size: { width: cmToTwip(page.orientation === "landscape" ? dims.h : dims.w), height: cmToTwip(page.orientation === "landscape" ? dims.w : dims.h), orientation: page.orientation === "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
             margin: {
-              top: cmToTwip(page.margins.top),
-              bottom: cmToTwip(page.margins.bottom),
+              // negatif değer Word'de "tam" (exact) anlamına gelir: üst/alt bilgi taşsa da gövde bu uzaklıktan başlar
+              top: (page.exactTop ? -1 : 1) * cmToTwip(page.margins.top),
+              bottom: (page.exactBottom ? -1 : 1) * cmToTwip(page.margins.bottom),
               left: cmToTwip(page.margins.left),
               right: cmToTwip(page.margins.right),
               header: cmToTwip(page.headerDistance),

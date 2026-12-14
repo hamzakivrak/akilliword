@@ -185,8 +185,8 @@ export default function EditorPane(props: PaneProps) {
   const H = Math.round(cmToPx(dims.h));
   const mL = cmToPx(page.margins.left);
   const mR = cmToPx(page.margins.right);
-  const mT = Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top + 8 : 0);
-  const mB = Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom + 8 : 0);
+  const mT = page.exactTop ? cmToPx(page.margins.top) : Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top + 8 : 0);
+  const mB = page.exactBottom ? cmToPx(page.margins.bottom) : Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom + 8 : 0);
   const contentH = Math.max(100, H - mT - mB);
   const stride = H + GAP;
   const scale = zoom === "fit" ? Math.max(0.3, Math.min(1.25, (box.w - 24) / W)) : zoom;
@@ -371,9 +371,11 @@ export default function EditorPane(props: PaneProps) {
   const marginDrag = (side: "top" | "bottom", dyPx: number) => {
     const pg = pageRef.current;
     marginAcc.current += dyPx / scale;
-    const cur = pg.margins[side];
-    const next = Math.round(Math.max(0.5, Math.min(12, cur + marginAcc.current / PX_PER_CM)) * 20) / 20;
-    if (next !== cur) { marginAcc.current = 0; props.onPage(tab.id, { margins: { ...pg.margins, [side]: next } }); }
+    // başlangıç: ekranda görünen (etkin) sınır; sürükleyince artık "tam" (exact) kabul edilir
+    const eff = side === "top" ? mT / PX_PER_CM : mB / PX_PER_CM;
+    const cur = (side === "top" ? pg.exactTop : pg.exactBottom) ? pg.margins[side] : eff;
+    const next = Math.round(Math.max(0.3, Math.min(12, cur + marginAcc.current / PX_PER_CM)) * 20) / 20;
+    if (next !== cur) { marginAcc.current = 0; props.onPage(tab.id, { margins: { ...pg.margins, [side]: next }, ...(side === "top" ? { exactTop: true } : { exactBottom: true }) }); }
   };
   const sheets = useMemo(() => {
     const out: React.ReactNode[] = [];
@@ -397,7 +399,7 @@ export default function EditorPane(props: PaneProps) {
           {editing && editing.sheet === i && editing.kind === "footer" && <MarginHandle y={H - mB} label="Alt boşluk sınırı — sürükleyin" onDrag={(dy) => marginDrag("bottom", -dy)} />}
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, top: cmToPx(page.headerDistance) }}>
             {editing && editing.sheet === i && editing.kind === (first ? "first" : "header") ? (
-              <InlineRegion region={hdr} kind={editing.kind} showFirstToggle diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[hk] = el)}
+              <InlineRegion scale={scale} region={hdr} kind={editing.kind} showFirstToggle diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[hk] = el)}
                 onSave={(r, d) => { props.onPage(tab.id, { [first ? "firstHeader" : "header"]: r, differentFirstPage: d } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion(first ? "first" : "header"); }} />
             ) : !first && !regionOnPage(hdr, n) ? null : (
@@ -406,7 +408,7 @@ export default function EditorPane(props: PaneProps) {
           </div>
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
             {editing && editing.sheet === i && editing.kind === "footer" ? (
-              <InlineRegion region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
+              <InlineRegion scale={scale} region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
                 onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion("footer"); }} />
             ) : !regionOnPage(page.footer, n) ? null : (

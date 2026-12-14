@@ -1055,7 +1055,9 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
     const mar = kid(sect, "w:pgMar");
     if (mar) {
       const g = (k: string, d: number) => Math.round(twipToCm(parseInt(W(mar, k) || String(d), 10)) * 100) / 100;
-      page.margins = { top: g("top", 1417), bottom: g("bottom", 1417), left: g("left", 1417), right: g("right", 1417) };
+      page.margins = { top: Math.abs(g("top", 1417)), bottom: Math.abs(g("bottom", 1417)), left: g("left", 1417), right: g("right", 1417) };
+      if (g("top", 1417) < 0) page.exactTop = true; // Word'de negatif üst boşluk = tam değer
+      if (g("bottom", 1417) < 0) page.exactBottom = true;
       page.headerDistance = g("header", 708);
       page.footerDistance = g("footer", 708);
     }
