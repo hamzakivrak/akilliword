@@ -1,3 +1,4 @@
+import { StyleGalleryBody } from "./StyleGallery";
 import { toggleVarHighlight } from "../editor/variables";
 import React, { useState } from "react";
 import type { Ctx } from "./ctx";
@@ -135,15 +136,8 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
     case "styles":
       return (
         <Dropdown key={id} className="aw-btn big" title="Stiller" disabled={!has} button={<><span className="ic">Aa</span>Stiller ▾</>} render={(close) => (
-          <>
-            <div className="aw-mh">Stil galerisi</div>
-            {[...cfg.stylePresets, ...x.userStyles].map((p) => (
-              <MenuItem key={p.id} label={<span style={{ fontFamily: p.fontFamily, fontWeight: p.bold || p.block?.startsWith("h") ? 700 : 400, fontStyle: p.italic ? "italic" : "normal", color: p.color }}>{p.name}</span>} onClick={() => { applyPreset(e, p); close(); }} k={x.userStyles.includes(p) ? "özel" : ""} />
-            ))}
-            <Sep />
-            <MenuItem label="Seçimden yeni stil oluştur…" onClick={() => { close(); x.dlg("saveStyle"); }} />
-            {x.userStyles.length > 0 && <MenuItem label="Özel stilleri yönet…" onClick={() => { close(); x.dlg("manageStyles"); }} />}
-          </>
+          <StyleGalleryBody e={e} presets={[...cfg.stylePresets, ...x.userStyles]} userIds={new Set(x.userStyles.map((u) => u.id))} onDone={close}
+            onSave={() => { close(); x.dlg("saveStyle"); }} onManage={x.userStyles.length ? () => { close(); x.dlg("manageStyles"); } : undefined} />
         )} />
       );
     case "find": return <B key={id} t="Bul ve değiştir (Ctrl+F)" dis={!has} onClick={act("find")}>🔍</B>;

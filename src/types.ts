@@ -137,6 +137,7 @@ export interface TextStylePreset {
   align?: "left" | "center" | "right" | "justify";
   lineHeight?: number;
   firstLine?: number; // cm
+  headNum?: "legal" | "outline" | "simple"; // başlık stilinde numaralandırma
 }
 
 export interface ApiKeyEntry {

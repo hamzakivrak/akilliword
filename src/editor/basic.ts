@@ -90,6 +90,16 @@ export const ParagraphAttrs = Extension.create({
         },
       },
       {
+        types: ["heading"],
+        attributes: {
+          numStyle: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-num"),
+            renderHTML: (a: any) => (a.numStyle ? { "data-num": a.numStyle } : {}),
+          },
+        },
+      },
+      {
         types: ["bulletList", "orderedList"],
         attributes: {
           listStyle: {
@@ -166,8 +176,11 @@ export const LIST_STYLES: { id: string; label: string; sample: string; kind: "bu
   { id: "lower-alpha", label: "a. b. c.", sample: "a.", kind: "ordered" },
   { id: "lower-alpha-paren", label: "a) b) c)", sample: "a)", kind: "ordered" },
   { id: "upper-alpha", label: "A. B. C.", sample: "A.", kind: "ordered" },
+  { id: "upper-alpha-paren", label: "A) B) C)", sample: "A)", kind: "ordered" },
   { id: "lower-roman", label: "i. ii. iii.", sample: "i.", kind: "ordered" },
+  { id: "lower-roman-paren", label: "i) ii) iii)", sample: "i)", kind: "ordered" },
   { id: "upper-roman", label: "I. II. III.", sample: "I.", kind: "ordered" },
+  { id: "upper-roman-paren", label: "I) II) III)", sample: "I)", kind: "ordered" },
   { id: "legal", label: "1. 1.1 1.1.1", sample: "1.1", kind: "ordered" },
   { id: "outline", label: "1. a. i. (anahat)", sample: "a.", kind: "ordered" },
 ];
@@ -258,7 +271,45 @@ export const ListTools = Extension.create({
     } as any;
   },
   addProseMirrorPlugins() {
+    const editor = this.editor;
     return [
+      // "1." "a)" "A." "i." "IV)" yazıp boşluk bırakınca otomatik numaralı liste
+      new Plugin({
+        key: new PluginKey("awAutoList"),
+        props: {
+          handleTextInput(view: any, from: number, _to: number, text: string) {
+            if (text !== " ") return false;
+            const { state } = view;
+            const $from = state.doc.resolve(from);
+            const par = $from.parent;
+            if (par.type.name !== "paragraph" || $from.depth < 1) return false;
+            for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === "listItem") return false;
+            const before = par.textBetween(0, $from.parentOffset);
+            const m = before.match(/^(\d{1,3}|[a-zA-Z]{1,4})([.)])$/);
+            if (!m) return false;
+            const tok = m[1], paren = m[2] === ")";
+            const ROM: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+            const romanVal = (r: string) => { let t = 0; for (let i = 0; i < r.length; i++) { const a = ROM[r[i]], b = ROM[r[i + 1]] || 0; t += a < b ? -a : a; } return t; };
+            const isRoman = (r: string) => /^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/.test(r) && r.length > 0;
+            let style = "decimal", start = 1;
+            if (/^\d+$/.test(tok)) { style = paren ? "decimal-paren" : "decimal"; start = parseInt(tok, 10); }
+            else {
+              const low = tok.toLowerCase(), upper = tok === tok.toUpperCase();
+              if (tok !== low && tok !== tok.toUpperCase()) return false; // karışık harf: "Ab." gibi sözcük
+              if (low === "i" || (low.length > 1 && isRoman(low))) { style = (upper ? "upper-roman" : "lower-roman") + (paren ? "-paren" : ""); start = romanVal(low); }
+              else if (low.length === 1) { style = (upper ? "upper-alpha" : "lower-alpha") + (paren ? "-paren" : ""); start = low.charCodeAt(0) - 96; }
+              else return false;
+            }
+            if (start < 1 || start > 400) return false;
+            // sözcük sonu "a." gibi kısaltmalar için yalnızca satır başındaki tek jeton olduğundan emin olduk
+            view.dispatch(state.tr.delete($from.start(), from));
+            editor.chain().focus().toggleOrderedList().run();
+            (editor.commands as any).setListStyle(style, "ordered");
+            if (start !== 1) (editor.commands as any).setListStart(start);
+            return true;
+          },
+        },
+      }),
       new Plugin({
         key: normalizeKey,
         appendTransaction(trs, _old, state) {

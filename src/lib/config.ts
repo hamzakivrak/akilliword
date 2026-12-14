@@ -98,6 +98,19 @@ export const DEFAULT_CONFIG: FullConfig = {
     { id: "s_kaynak", name: "Kaynakça", block: "paragraph", fontSize: "11pt", align: "left", lineHeight: 1.15 },
     { id: "s_romen", name: "Madde I. II. III.", block: "ordered", listStyle: "upper-roman" },
     { id: "s_harf", name: "Madde A. B. C.", block: "ordered", listStyle: "upper-alpha" },
+    { id: "s_h1n", name: "1. Başlık (numaralı)", block: "h1", headNum: "legal" },
+    { id: "s_h2n", name: "1.1 Alt başlık", block: "h2", headNum: "legal" },
+    { id: "s_h3n", name: "1.1.1 Alt alt başlık", block: "h3", headNum: "legal" },
+    { id: "s_h1r", name: "I. Başlık (Romen)", block: "h1", headNum: "outline" },
+    { id: "s_h2r", name: "A. Alt başlık", block: "h2", headNum: "outline" },
+    { id: "s_h3r", name: "1. Alt alt başlık", block: "h3", headNum: "outline" },
+    { id: "s_h2a", name: "a) Alt başlık", block: "h2", headNum: "simple" },
+    { id: "s_h3i", name: "i) Alt alt başlık", block: "h3", headNum: "simple" },
+    { id: "s_madde_AP", name: "Madde A) B) C)", block: "ordered", listStyle: "upper-alpha-paren" },
+    { id: "s_madde_ip", name: "Madde i) ii) iii)", block: "ordered", listStyle: "lower-roman-paren" },
+    { id: "s_madde_1p", name: "Madde 1) 2) 3)", block: "ordered", listStyle: "decimal-paren" },
+    { id: "s_madde_a", name: "Madde a. b. c.", block: "ordered", listStyle: "lower-alpha" },
+    { id: "s_madde_out", name: "Madde 1. a. i. (anahat)", block: "ordered", listStyle: "outline" },
   ],
   letterheads: [],
   aiModels: {
@@ -153,7 +166,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       ],
     },
   ],
-  contextMenu: ["clipboard", "format", "paragraph", "styles", "table", "variable", "comment", "ai"],
+  contextMenu: ["clipboard", "format", "paragraph", "styles", "table", "toc", "variable", "comment", "ai"],
   floatingBar: ["bold", "italic", "underline", "text-color", "highlight", "comment-add", "variable-assign", "ai"],
 };
 
@@ -167,7 +180,12 @@ export function mergeConfig(base: FullConfig, patch: Partial<FullConfig> | null 
   out.shortcuts = mergeKeys(base.shortcuts, patch.shortcuts);
   out.aiModels = mergeKeys(base.aiModels, patch.aiModels);
   // dizi alanları verilmişse tamamen yer değiştirir; verilmemişse varsayılan korunur
-  for (const k of ["fonts", "sizes", "stylePresets", "letterheads", "ribbon", "contextMenu", "floatingBar"] as const) {
+  // stil ön ayarları: kodla gelen yeni varsayılanlar kaybolmasın (kimliğe göre birleştir)
+  if (Array.isArray((patch as any).stylePresets) && (patch as any).stylePresets.length) {
+    const have = new Set((patch as any).stylePresets.map((x: any) => x.id));
+    (out as any).stylePresets = [...(patch as any).stylePresets, ...(base as any).stylePresets.filter((x: any) => !have.has(x.id))];
+  } else (out as any).stylePresets = base.stylePresets;
+  for (const k of ["fonts", "sizes", "letterheads", "ribbon", "contextMenu", "floatingBar"] as const) {
     if (!Array.isArray((patch as any)[k]) || !(patch as any)[k].length) (out as any)[k] = (base as any)[k];
   }
   return out;

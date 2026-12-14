@@ -297,6 +297,32 @@ function VersionsDlg({ x, close }: DlgProps) {
     </Modal>
   );
 }
+function TocProps({ x, close }: DlgProps) {
+  let cur: any = null;
+  x.ed.state.doc.descendants((n: any) => { if (!cur && n.type.name === "toc") cur = n.attrs; });
+  const [a, setA] = useState<any>({ ...(cur || {}) });
+  const set = (k: string, v: any) => setA((o: any) => ({ ...o, [k]: v }));
+  const lv = new Set(String(a.boldLevels || "").split(",").map((q) => q.trim()).filter(Boolean));
+  const toggleLv = (l: string) => { const n = new Set(lv); n.has(l) ? n.delete(l) : n.add(l); set("boldLevels", [...n].sort().join(",")); };
+  if (!cur) return <Modal title="İçindekiler" size="narrow" onClose={close} footer={<Foot close={close} />}><div className="aw-note">Belgede içindekiler yok. Ekle → İçindekiler ile ekleyin.</div></Modal>;
+  return (
+    <Modal title="İçindekiler biçimi" size="narrow" onClose={close} footer={<Foot close={close} ok={() => { x.ed.commands.updateToc(a); close(); }} okLabel="Uygula" />}>
+      <Field label="Başlık metni"><input className="aw-in" value={a.title || ""} onChange={(e) => set("title", e.target.value)} /></Field>
+      <Field label="Başlık hizası"><select className="aw-in" value={a.titleAlign || "center"} onChange={(e) => set("titleAlign", e.target.value)}><option value="left">Sol</option><option value="center">Orta</option><option value="right">Sağ</option></select></Field>
+      <Field label="Yazı tipi"><select className="aw-in" value={a.fontFamily || ""} onChange={(e) => set("fontFamily", e.target.value || null)}><option value="">Belge yazı tipi</option>{x.cfg.fonts.map((f: string) => <option key={f}>{f}</option>)}</select></Field>
+      <Field label="Yazı boyutu (pt)"><NumberIn value={Number(a.fontSize) || 0} min={0} onChange={(v) => set("fontSize", v || null)} /></Field>
+      <Field label="Satır aralığı (0 = varsayılan)"><NumberIn value={Number(a.lineHeight) || 0} min={0} step={0.05} onChange={(v) => set("lineHeight", v || null)} /></Field>
+      <Field label="Satırlar arası ek boşluk (pt)"><NumberIn value={Number(a.rowGap) || 0} min={0} onChange={(v) => set("rowGap", v)} /></Field>
+      <Field label="Düzey girintisi (em)"><NumberIn value={Number(a.levelIndent) || 0} min={0} step={0.1} onChange={(v) => set("levelIndent", v)} /></Field>
+      <Field label="Yazı rengi"><input type="color" value={a.color || "#000000"} onChange={(e) => set("color", e.target.value)} /> <button className="aw-secondary" onClick={() => set("color", null)}>Otomatik</button></Field>
+      <Field label="Gösterilecek düzey"><select className="aw-in" value={a.maxLevel || 3} onChange={(e) => set("maxLevel", Number(e.target.value))}><option value={1}>Yalnız Başlık 1</option><option value={2}>Başlık 1–2</option><option value={3}>Başlık 1–3</option></select></Field>
+      <Field label="Kalın düzeyler">{["1", "2", "3"].map((l) => <label key={l} style={{ marginRight: 10 }}><input type="checkbox" checked={lv.has(l)} onChange={() => toggleLv(l)} /> Düzey {l}</label>)}</Field>
+      <Field label="Sayfa numarası" inline><input type="checkbox" checked={a.showPage !== false} onChange={(e) => set("showPage", e.target.checked)} /></Field>
+      <Field label="Noktalı/çizgili dolgu"><select className="aw-in" value={a.leader || "dots"} onChange={(e) => set("leader", e.target.value)}><option value="dots">Noktalı</option><option value="line">Düz çizgi</option><option value="none">Yok</option></select></Field>
+    </Modal>
+  );
+}
+
 function ListStart({ x, close }: DlgProps) {
   const [n, setN] = useState(1);
   return <Modal title="Liste başlangıç değeri" size="narrow" onClose={close} footer={<Foot close={close} ok={() => { x.ed.chain().focus().setListStart(n).run(); close(); }} />}><Field label="Numara şu değerden başlasın"><NumberIn value={n} min={0} onChange={setN} /></Field></Modal>;
@@ -610,7 +636,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;

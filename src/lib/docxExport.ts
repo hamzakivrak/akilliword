@@ -1,3 +1,4 @@
+import { nextHeadNumber } from "./headNum";
 import {
   AlignmentType,
   BorderStyle,
@@ -136,6 +137,12 @@ function levelFor(style: string, level: number, start: number, leftTw: number): 
       return { ...base, format: LevelFormat.LOWER_LETTER, text: `%${n})`, start };
     case "upper-alpha":
       return { ...base, format: LevelFormat.UPPER_LETTER, text: `%${n}.`, start };
+    case "upper-alpha-paren":
+      return { ...base, format: LevelFormat.UPPER_LETTER, text: `%${n})`, start };
+    case "lower-roman-paren":
+      return { ...base, format: LevelFormat.LOWER_ROMAN, text: `%${n})`, start };
+    case "upper-roman-paren":
+      return { ...base, format: LevelFormat.UPPER_ROMAN, text: `%${n})`, start };
     case "lower-roman":
       return { ...base, format: LevelFormat.LOWER_ROMAN, text: `%${n}.`, start };
     case "upper-roman":
@@ -367,7 +374,13 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
     case "heading": {
       const lvl = Math.min(6, Math.max(1, node.attrs?.level || 1));
       const o = paragraphOpts(node);
-      return [new Paragraph(withBreak({ ...o, heading: HEADINGS[lvl - 1], children: inlineChildren(node.content, ctx, opts.fx) }))];
+      const kids = inlineChildren(node.content, ctx, opts.fx);
+      if (node.attrs?.numStyle && !ctx.region) {
+        const hc: number[] = ((ctx as any).hc ||= [0, 0, 0]);
+        const num = nextHeadNumber(hc, lvl, node.attrs.numStyle);
+        if (num) kids.unshift(new TextRun({ text: num + " " }));
+      }
+      return [new Paragraph(withBreak({ ...o, heading: HEADINGS[lvl - 1], children: kids }))];
     }
     case "toc": {
       let entries = ctx.input.toc;
@@ -380,9 +393,28 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
         };
         walk(ctx.input.doc as JNode);
       }
-      const out: Paragraph[] = [new Paragraph(withBreak({ alignment: AlignmentType.CENTER, spacing: { after: 120 }, children: [new TextRun({ text: String(node.attrs?.title || "İÇİNDEKİLER"), bold: true })] }))];
+      const A: any = node.attrs || {};
+      const fmt: any = {};
+      if (A.fontFamily) fmt.font = A.fontFamily;
+      if (A.fontSize) fmt.size = Math.round(Number(A.fontSize) * 2);
+      if (A.color) fmt.color = String(A.color).replace("#", "");
+      const lineSp: any = A.lineHeight ? { line: Math.round(Number(A.lineHeight) * 240), lineRule: "auto" } : {};
+      const boldSet = new Set(String(A.boldLevels ?? "1").split(",").map((x) => Number(x.trim())).filter(Boolean));
+      const al = A.titleAlign === "left" ? AlignmentType.LEFT : A.titleAlign === "right" ? AlignmentType.RIGHT : AlignmentType.CENTER;
+      const out: Paragraph[] = [new Paragraph(withBreak({ alignment: al, spacing: { after: 120, ...lineSp }, children: [new TextRun({ text: String(A.title || "İÇİNDEKİLER"), bold: true, ...fmt })] }))];
+      const leader = A.leader === "none" ? LeaderType.NONE : A.leader === "line" ? LeaderType.UNDERSCORE : LeaderType.DOT;
+      const showPage = A.showPage !== false;
+      const indEm = A.levelIndent === undefined || A.levelIndent === null ? 1.2 : Number(A.levelIndent);
+      const ptSize = Number(A.fontSize) || 11;
       for (const e of entries) {
-        out.push(new Paragraph({ tabStops: [{ type: TabStopType.RIGHT, position: ctx.textWidthTw, leader: LeaderType.DOT }], indent: { left: (e.level - 1) * 360 }, spacing: { after: 40 }, children: [new TextRun({ text: e.text }), new TextRun({ children: [new Tab(), e.page ? String(e.page) : ""] })] }));
+        if (e.level > (A.maxLevel || 3)) continue;
+        const bold = boldSet.has(e.level);
+        out.push(new Paragraph({
+          tabStops: showPage ? [{ type: TabStopType.RIGHT, position: ctx.textWidthTw, leader }] : [],
+          indent: { left: Math.round((e.level - 1) * indEm * ptSize * 20) },
+          spacing: { after: 40 + Math.round((Number(A.rowGap) || 0) * 20), ...lineSp },
+          children: [new TextRun({ text: e.text, bold, ...fmt }), ...(showPage ? [new TextRun({ children: [new Tab(), e.page ? String(e.page) : ""], ...fmt })] : [])],
+        }));
       }
       return out;
     }

@@ -192,6 +192,10 @@ ul[data-list-style="disc"] { list-style-type: disc; } ul[data-list-style="circle
 ul[data-list-style="dash"] { list-style-type: "– "; } ul[data-list-style="arrow"] { list-style-type: "➤ "; } ul[data-list-style="check"] { list-style-type: "✓ "; }
 @counter-style aw-dec-paren { system: extends decimal; suffix: ") "; }
 @counter-style aw-alpha-paren { system: extends lower-alpha; suffix: ") "; }
+@counter-style aw-ualpha-paren { system: extends upper-alpha; suffix: ") "; }
+@counter-style aw-lroman-paren { system: extends lower-roman; suffix: ") "; }
+@counter-style aw-uroman-paren { system: extends upper-roman; suffix: ") "; }
+ol[data-list-style="upper-alpha-paren"] { list-style-type: aw-ualpha-paren; } ol[data-list-style="lower-roman-paren"] { list-style-type: aw-lroman-paren; } ol[data-list-style="upper-roman-paren"] { list-style-type: aw-uroman-paren; }
 ol[data-list-style="decimal"] { list-style-type: decimal; } ol[data-list-style="decimal-paren"] { list-style-type: aw-dec-paren; }
 ol[data-list-style="lower-alpha"] { list-style-type: lower-alpha; } ol[data-list-style="lower-alpha-paren"] { list-style-type: aw-alpha-paren; }
 ol[data-list-style="upper-alpha"] { list-style-type: upper-alpha; } ol[data-list-style="lower-roman"] { list-style-type: lower-roman; } ol[data-list-style="upper-roman"] { list-style-type: upper-roman; }
@@ -303,7 +307,8 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-toc { margin: 0 0 .6em; padding: 4px 0; user-select: none; }
 .aw-toc-title { font-weight: 700; text-align: center; margin-bottom: .4em; font-size: 1.1em; }
 .aw-toc-empty { color: #888; font-style: italic; font-size: .9em; }
-.aw-toc-row { display: flex; align-items: baseline; gap: 4px; cursor: pointer; line-height: 1.5; }
+.aw-toc-row { display: flex; align-items: baseline; gap: 4px; cursor: pointer; line-height: inherit; }
+.aw-toc { line-height: 1.5; }
 .aw-toc-row:hover .t { text-decoration: underline; }
 .aw-toc-row .d { flex: 1; border-bottom: 1px dotted #666; transform: translateY(-3px); min-width: 12px; }
 .aw-toc-row .p { min-width: 1.5em; text-align: right; }
@@ -332,3 +337,18 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 
 .aw-ir-bar.up { top: auto; bottom: 100%; border-radius: 6px 6px 0 0; }
 .aw-ir-bar { pointer-events: auto; }
+
+/* başlık numaralandırma (sayaçlar) */
+.ProseMirror { counter-reset: awh1 awh2 awh3; }
+.ProseMirror h1[data-num] { counter-increment: awh1; counter-reset: awh2 awh3; }
+.ProseMirror h2[data-num] { counter-increment: awh2; counter-reset: awh3; }
+.ProseMirror h3[data-num] { counter-increment: awh3; }
+.ProseMirror h1[data-num="legal"]::before { content: counter(awh1) ". "; }
+.ProseMirror h2[data-num="legal"]::before { content: counter(awh1) "." counter(awh2) " "; }
+.ProseMirror h3[data-num="legal"]::before { content: counter(awh1) "." counter(awh2) "." counter(awh3) " "; }
+.ProseMirror h1[data-num="outline"]::before { content: counter(awh1, upper-roman) ". "; }
+.ProseMirror h2[data-num="outline"]::before { content: counter(awh2, upper-alpha) ". "; }
+.ProseMirror h3[data-num="outline"]::before { content: counter(awh3, decimal) ". "; }
+.ProseMirror h1[data-num="simple"]::before { content: counter(awh1) ". "; }
+.ProseMirror h2[data-num="simple"]::before { content: counter(awh2, lower-alpha) ") "; }
+.ProseMirror h3[data-num="simple"]::before { content: counter(awh3, lower-roman) ") "; }

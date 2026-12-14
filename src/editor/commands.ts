@@ -52,6 +52,19 @@ export function withBlockRange(e: Ed, fn: () => void) {
   view.dispatch(s2.tr.setSelection(TS.create(s2.doc, Math.min(sel.from, s2.doc.content.size))));
 }
 
+/** Başlık numaralandırmasını verir/kaldırır. all=true: belgedeki tüm başlıklar (tutarlı numaralama için); false: yalnız imlecin/seçimin başlıkları. */
+export function setHeadNum(e: Ed, style: string | null, all: boolean) {
+  const { state, view } = e;
+  const tr = state.tr;
+  const apply = (from: number, to: number) => state.doc.nodesBetween(from, to, (n: any, pos: number) => {
+    if (n.type.name === "heading") tr.setNodeMarkup(pos, undefined, { ...n.attrs, numStyle: style });
+    return n.type.name !== "heading";
+  });
+  if (all) apply(0, state.doc.content.size);
+  else { const { from, to } = state.selection; apply(from, to); }
+  if (tr.docChanged) view.dispatch(tr);
+}
+
 export function applyPreset(e: Ed, p: TextStylePreset) {
   const c = e.chain().focus();
   if (p.block === "h1") c.setHeading({ level: 1 });
@@ -59,6 +72,7 @@ export function applyPreset(e: Ed, p: TextStylePreset) {
   else if (p.block === "h3") c.setHeading({ level: 3 });
   else if (p.block === "paragraph") c.setParagraph();
   c.run();
+  if (p.block?.startsWith("h") && p.headNum) setHeadNum(e, p.headNum, false);
   if (p.block === "bullet") e.commands.setListStyle(p.listStyle || "disc", "bullet");
   if (p.block === "ordered") e.commands.setListStyle(p.listStyle || "decimal", "ordered");
 
@@ -112,6 +126,7 @@ export function captureStyle(e: Ed, name: string): TextStylePreset {
   if (par.textAlign) p.align = par.textAlign;
   if (par.lineHeight) p.lineHeight = parseFloat(par.lineHeight);
   if (par.firstLine) p.firstLine = Number(par.firstLine);
+  if (block.startsWith("h") && par.numStyle) p.headNum = par.numStyle;
   return p;
 }
 

@@ -1,3 +1,4 @@
+import { StyleGalleryBody } from "./components/StyleGallery";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiKeyEntry, DocTab, PageSettings, SmartVariable, SplitMode, TextStylePreset, DbTable } from "./types";
 import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, saveLocalConfig } from "./lib/config";
@@ -291,8 +292,10 @@ export default function App() {
       addTab(t);
       toast("Sürüm yeni sekmede açıldı");
     };
+    const tp = () => setDlg({ name: "tocProps" });
+    window.addEventListener("aw-toc-props", tp);
     window.addEventListener("aw-open-version", h);
-    return () => window.removeEventListener("aw-open-version", h);
+    return () => { window.removeEventListener("aw-open-version", h); window.removeEventListener("aw-toc-props", tp); };
     // eslint-disable-next-line
   });
   const doOpen = async () => { try { await openFiles(await pickFiles()); } catch (e: any) { toast("Açılamadı: " + (e?.message || e)); } };
@@ -520,8 +523,7 @@ export default function App() {
       styles: (
         <>
           <MenuItem label={"Stiller " + (ctxSub === "styles" ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "styles" ? "" : "styles")} />
-          {ctxSub === "styles" && [...cfg.stylePresets, ...userStyles].map((p) => <MenuItem key={p.id} label={p.name} icon="" onClick={() => { applyPreset(e, p); close(); }} />)}
-          <MenuItem label="Seçimden stil oluştur…" onClick={() => { close(); setDlg({ name: "saveStyle" }); }} />
+          {ctxSub === "styles" && <StyleGalleryBody e={e} presets={[...cfg.stylePresets, ...userStyles]} userIds={new Set(userStyles.map((u) => u.id))} onDone={close} onSave={() => { close(); setDlg({ name: "saveStyle" }); }} />}
           <Sep />
         </>
       ),
@@ -533,6 +535,7 @@ export default function App() {
         </>
       ) : null,
       variable: (<><MenuItem label="Seçimi değişken olarak kaydet…" onClick={() => { close(); setDlg({ name: "variables", props: { fromSelection: true } }); }} /><MenuItem label="Değişkenler…" onClick={() => { close(); setDlg({ name: "variables" }); }} /><Sep /></>),
+      toc: (() => { let has = false; e.state.doc.descendants((n: any) => { if (n.type.name === "toc") has = true; return !has; }); return has ? <MenuItem label="İçindekiler biçimi…" onClick={() => { close(); setDlg({ name: "tocProps" }); }} /> : null; })(),
       comment: <MenuItem label="Yorum ekle" onClick={() => { close(); setDlg({ name: "comment" }); }} />,
       ai: <MenuItem label="✨ Yapay zeka ile…" onClick={() => { close(); setSide("ai"); }} />,
     };

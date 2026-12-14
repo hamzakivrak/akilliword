@@ -87,7 +87,9 @@ function listStyleFor(level: NumLevel | undefined, allLevels?: Record<number, Nu
     return "decimal";
   }
   if (level.fmt === "lowerLetter") return /\)$/.test(level.text) ? "lower-alpha-paren" : "lower-alpha";
-  return FMT_MAP[level.fmt] || "decimal";
+  const base = FMT_MAP[level.fmt] || "decimal";
+  if (/\)$/.test(level.text) && ["upper-alpha", "lower-roman", "upper-roman"].includes(base)) return base + "-paren";
+  return base;
 }
 
 class Importer {
