@@ -131,7 +131,7 @@ button { cursor: pointer; }
 .aw-sheetarea { position: absolute; left: 0; top: 0; transform-origin: top left; }
 .aw-sheet { position: absolute; left: 0; background: var(--paper-bg, #fff); box-shadow: 0 1px 4px rgba(0,0,0,.35); overflow: hidden; pointer-events: none; }
 [data-theme="dark"] .aw-sheet { box-shadow: 0 1px 8px rgba(0,0,0,.8); }
-.aw-region { position: absolute; left: 0; right: 0; pointer-events: auto; cursor: text; color: #222; overflow: hidden; }
+.aw-region { position: absolute; left: 0; right: 0; z-index: 5; pointer-events: auto; cursor: text; color: #222; overflow: hidden; }
 .aw-region:hover { outline: 1px dashed var(--accent); outline-offset: -1px; background: rgba(31, 78, 156, .05); }
 .aw-region .hint { position: absolute; right: 6px; top: 2px; font-size: 10px; color: var(--accent); opacity: 0; }
 .aw-region:hover .hint { opacity: 1; }

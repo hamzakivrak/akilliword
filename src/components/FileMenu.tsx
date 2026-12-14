@@ -17,7 +17,7 @@ export default function FileMenu({ x, close, recent }: { x: Ctx; close: () => vo
       </div>
       <div className="main">
         {s === "open" && (<><h2>Yeni / Aç</h2><div className="aw-bigbtns">{Big({ t: "Yeni belge", d: "Boş bir belge (Ctrl+Alt+N)", id: "newDoc",  })}{Big({ t: "Aç…", d: ".docx, .doc, .pdf, .txt, .html, .md (Ctrl+O)", id: "open",  })}{Big({ t: "Kurtarma", d: "Otomatik kaydedilmiş oturumu aç", id: "recovery",  })}</div>{recent}</>)}
-        {s === "save" && (<><h2>Kaydet</h2><div className="aw-bigbtns">{Big({ t: "Kaydet", d: "Word (.docx) olarak kaydet (Ctrl+S)", id: "save",  })}{Big({ t: "Farklı kaydet…", d: "Yeni ad / konum seç (Ctrl+Shift+S)", id: "saveAs:docx",  })}
+        {s === "save" && (<><h2>Kaydet</h2><div className="aw-bigbtns">{Big({ t: "Kaydet", d: "Word (.docx) olarak kaydet (Ctrl+S)", id: "save",  })}{Big({ t: "Farklı kaydet…", d: "Yeni ad / konum seç (Ctrl+Shift+S)", id: "saveAs:choose",  })}
           {SAVE_TYPES.filter((t) => t.ext !== "docx").map((t) => Big({ key: t.ext, t: "Dışa aktar: " + t.label, d: "Farklı kaydet", id: "saveAs:" + t.ext,  }))}
           {Big({ t: "PDF olarak kaydet", d: "Yazdır penceresinden 'PDF olarak kaydet' seçin", id: "print",  })}</div></>)}
         {s === "print" && (<><h2>Yazdır</h2><div className="aw-bigbtns">{Big({ t: "Yazdır / PDF", d: "Üst-alt bilgi ve sayfa numaralarıyla (Ctrl+P)", id: "print",  })}</div><p className="aw-note">Not: Yazdırmada üst/alt bilgideki metin ve numaralar kenar boşluklarına basılır. Logo/resim içeren antet için belgeyi önce .docx olarak kaydedip Word/LibreOffice ile PDF alabilirsiniz.</p></>)}

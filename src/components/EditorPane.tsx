@@ -381,7 +381,21 @@ export default function EditorPane(props: PaneProps) {
       {cfg.showRuler && <Ruler tab={tab} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
       <div className="aw-scroll" ref={scrollRef}>
         <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
-          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})` }}>
+          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})` }}
+               onDoubleClick={(ev) => {
+                 // Word gibi: sayfanın üst/alt boşluğuna (cetvelin dışı) çift tıklayınca üst/alt bilgi düzenlenir
+                 const t = ev.target as HTMLElement;
+                 if (t.closest?.(".aw-region, .aw-inline-region")) return;
+                 const r = areaRef.current?.getBoundingClientRect();
+                 if (!r) return;
+                 const y = (ev.clientY - r.top) / scale;
+                 const i = Math.floor(y / stride);
+                 const local = y - i * stride;
+                 if (i < 0 || i >= pages || local > H) return;
+                 const n = i + 1;
+                 if (local < mT) { ev.preventDefault(); setEditing({ kind: n === 1 && page.differentFirstPage ? "first" : "header", sheet: i }); }
+                 else if (local > H - mB) { ev.preventDefault(); setEditing({ kind: "footer", sheet: i }); }
+               }}>
             {sheets}
             <div className="aw-editor" style={fontStyle}>
               <EditorContent editor={editor} />

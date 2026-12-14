@@ -759,6 +759,12 @@ class Importer {
       if (el.name === "w:p") {
         const r = await this.paragraph(el, rels, base, ctx);
         const node = r.node;
+        // gizli (vanish) paragraf işareti taşıyan boş paragraf Word'de yer kaplamaz (tablolar arası ayraç)
+        {
+          const mk = kid(kid(kid(el, "w:pPr"), "w:rPr"), "w:vanish");
+          const hasContent = (node.content || []).some((c: any) => c.type !== "text" || (c.text || "").length > 0);
+          if (mk && W(mk, "val") !== "0" && W(mk, "val") !== "false" && !hasContent && !r.num && !r.pageBreakBefore && !pendingBreak) continue;
+        }
         const split = (node as any).__split as { before: JNode[]; after: JNode[] } | undefined;
         delete (node as any).__split;
         if (r.pageBreakBefore || pendingBreak) {

@@ -38,7 +38,7 @@ function matchShortcut(spec: string, e: KeyboardEvent): boolean {
 }
 
 const SHORTCUT_ACTIONS: Record<string, string> = {
-  bold: "bold", italic: "italic", underline: "underline", strike: "strike", save: "save", saveAs: "saveAs:docx", open: "open", newDoc: "newDoc", print: "print", find: "find", pageBreak: "pageBreak",
+  bold: "bold", italic: "italic", underline: "underline", strike: "strike", save: "save", saveAs: "saveAs:choose", open: "open", newDoc: "newDoc", print: "print", find: "find", pageBreak: "pageBreak",
   alignLeft: "alignLeft", alignCenter: "alignCenter", alignRight: "alignRight", alignJustify: "alignJustify", bulletList: "bulletList", orderedList: "orderedList", aiPanel: "aiPanel", dictation: "dictation", comment: "comment",
 };
 
@@ -132,6 +132,7 @@ export default function App() {
   const [userStyles, setUserStylesState] = useState<TextStylePreset[]>(() => ls.get("aw.styles", []));
   const [keys, setKeysState] = useState<ApiKeyEntry[]>([]);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [tblMenu, setTblMenu] = useState<{ x: number; y: number } | null>(null);
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 760);
   const [dictStatus, setDictStatus] = useState("");
@@ -220,6 +221,7 @@ export default function App() {
   }, [tabs, activeId, splitId, split]);
 
   const requestClose = (id: string) => {
+    if (tabs.length <= 1) { toast("Tek belge açık olduğu için kapatılamaz. Yeni belge açabilir ya da bu belgeyi kaydedip uygulamayı kapatabilirsiniz.", 5000); return; }
     const t = tabById(id);
     if (t && isDirty(t)) { setActiveId(id); setConfirm({ kind: "tab", tabId: id }); } else closeTabNow(id);
   };
@@ -300,23 +302,29 @@ export default function App() {
   const saveTab = async (t: DocTab, asFmt?: string): Promise<boolean> => {
     try {
       const doc: any = getDoc(t);
-      const fmt = (asFmt || t.format) as string;
-      const saveAs = !!asFmt;
-      let bytes: Uint8Array;
-      let mime = SAVE_TYPES.find((s) => s.ext === fmt)?.mime || "application/octet-stream";
+      const choose = asFmt === "choose";
       const e = getEditorFor(t);
-      if (fmt === "docx") {
-        bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author, toc: ([0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) as any)?.storage?.toc?.entries });
-      } else if (fmt === "html") {
-        bytes = textBytes(htmlDocument(stripExt(t.title), e ? e.getHTML() : "", t.page, t.baseFont, t.baseSize));
-      } else if (fmt === "md") bytes = textBytes(jsonToMarkdown(doc));
-      else bytes = textBytes(e ? e.getText({ blockSeparator: "\n\n" }) : "");
+      const build = async (fmt: string): Promise<{ bytes: Uint8Array; mime: string }> => {
+        const mime = SAVE_TYPES.find((s) => s.ext === fmt)?.mime || "application/octet-stream";
+        let bytes: Uint8Array;
+        if (fmt === "docx") {
+          bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author, toc: ([0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) as any)?.storage?.toc?.entries });
+        } else if (fmt === "html") {
+          bytes = textBytes(htmlDocument(stripExt(t.title), e ? e.getHTML() : "", t.page, t.baseFont, t.baseSize));
+        } else if (fmt === "md") bytes = textBytes(jsonToMarkdown(doc));
+        else bytes = textBytes(e ? e.getText({ blockSeparator: "\n\n" }) : "");
+        return { bytes, mime };
+      };
+      const fmt0 = (choose ? "docx" : asFmt || t.format) as string;
+      const saveAs = !!asFmt;
       const h = handles.current[t.id] || {};
-      const same = fmt === t.format;
+      const same = !choose && fmt0 === t.format;
       if (!saveAs && t.imported && !t.confirmedOverwrite && h.handle && !window.confirm("Bu dosya başka bir programda oluşturulmuş. Üzerine yazılırsa bazı biçimlendirmeler sadeleşebilir. Devam edilsin mi?")) return false;
-      const base = stripExt(t.title) + "." + fmt;
-      const r = await saveBytes({ suggestedName: base, bytes, mime, handle: same && !saveAs ? h.handle : undefined, path: same && !saveAs ? h.path : undefined, saveAs });
+      const base = stripExt(t.title) + "." + fmt0;
+      const first = choose ? undefined : await build(fmt0);
+      const r = await saveBytes({ suggestedName: base, bytes: first?.bytes, mime: first?.mime || SAVE_TYPES[0].mime, make: choose ? (x) => build(x) : undefined, handle: same && !saveAs ? h.handle : undefined, path: same && !saveAs ? h.path : undefined, saveAs });
       if (!r) return false;
+      const fmt = choose ? (r.ext || "docx") : fmt0;
       handles.current[t.id] = { handle: r.handle, path: r.path };
       updateTabById(t.id, { title: r.name, format: fmt as any, savedRev: t.rev, imported: false, confirmedOverwrite: true });
       saveVersion({ ...t, title: r.name }, doc, "Kayıt", true);
@@ -523,7 +531,28 @@ export default function App() {
       comment: <MenuItem label="Yorum ekle" onClick={() => { close(); setDlg({ name: "comment" }); }} />,
       ai: <MenuItem label="✨ Yapay zeka ile…" onClick={() => { close(); setSide("ai"); }} />,
     };
-    return cfg.contextMenu.map((k) => <React.Fragment key={k}>{sections[k]}</React.Fragment>);
+    // üstteki şeridin sekmeleri (Giriş, Ekle, Düzen…) açılır listeler olarak
+    const ribbonSubs = (
+      <>
+        <Sep />
+        {cfg.ribbon.map((rt) => (
+          <React.Fragment key={rt.id}>
+            <MenuItem label={rt.label + " " + (ctxSub === "rb:" + rt.id ? "▾" : "▸")} onClick={() => setCtxSub(ctxSub === "rb:" + rt.id ? "" : "rb:" + rt.id)} />
+            {ctxSub === "rb:" + rt.id && (
+              <div style={{ maxWidth: 380, padding: "2px 6px 6px" }}>
+                {rt.groups.map((g) => (
+                  <div key={g.label}>
+                    <div className="aw-mh">{g.label}</div>
+                    <div className="aw-row" style={{ gap: 2, flexWrap: "wrap" }}>{g.items.map((i) => <React.Fragment key={i}>{renderItem(i, ctx)}</React.Fragment>)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </React.Fragment>
+        ))}
+      </>
+    );
+    return <>{cfg.contextMenu.map((k) => <React.Fragment key={k}>{sections[k]}</React.Fragment>)}{ribbonSubs}</>;
   };
 
   const dlgClose = () => setDlg(null);
@@ -564,7 +593,7 @@ export default function App() {
         <div className="aw-brand">AkıllıWord</div>
         <div className="aw-tabs">
           {tabs.map((t) => (
-            <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={() => requestClose(t.id)} title={t.title}>
+            <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={() => requestClose(t.id)} onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: t.id }); }} title={t.title}>
               {isDirty(t) && <span className="dot" />}
               <span className="t">{t.title}</span>
               <span className="x" onClick={(e) => { e.stopPropagation(); requestClose(t.id); }}>✕</span>
@@ -596,6 +625,27 @@ export default function App() {
       <input ref={fileInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f && ed) insertImageFile(ed, f); e.target.value = ""; }} />
 
       {fileOpen && <FileMenu x={ctx} close={() => setFileOpen(false)} />}
+      {tabMenu && (() => {
+        const tt = tabById(tabMenu.id);
+        if (!tt) return null;
+        const close = () => setTabMenu(null);
+        const on = (f: () => void) => () => { close(); setActiveId(tt.id); setTimeout(f, 0); };
+        return (
+          <Popup x={tabMenu.x} y={tabMenu.y} onClose={close}>
+            <MenuItem label="Aç…" k="Ctrl+O" onClick={() => { close(); act("open"); }} />
+            <MenuItem label="Yeni belge" onClick={() => { close(); act("newDoc"); }} />
+            <Sep />
+            <MenuItem label="Kaydet" k="Ctrl+S" onClick={on(() => saveTab(tt))} />
+            <MenuItem label="Farklı kaydet… (tür seçilebilir)" k="Ctrl+Shift+S" onClick={on(() => saveTab(tt, "choose"))} />
+            <div className="aw-mh">Şu türde kaydet</div>
+            {SAVE_TYPES.map((st) => <MenuItem key={st.ext} label={st.label} onClick={on(() => saveTab(tt, st.ext))} />)}
+            <Sep />
+            <MenuItem label="Yazdır / PDF" onClick={on(() => printDoc(tt))} />
+            <Sep />
+            <MenuItem label="Sekmeyi kapat" danger onClick={() => { close(); requestClose(tt.id); }} />
+          </Popup>
+        );
+      })()}
       {ctxMenu && ed && <Popup x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>{renderCtx()}</Popup>}
       {tblMenu && ed && <Popup x={tblMenu.x} y={tblMenu.y} onClose={() => setTblMenu(null)}>{tableOpsFor(ed).map((o) => <React.Fragment key={o.id}>{o.sep && <Sep />}<MenuItem label={o.label} danger={o.danger} onClick={() => { setTblMenu(null); o.run(); }} /></React.Fragment>)}</Popup>}
 

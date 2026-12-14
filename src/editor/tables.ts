@@ -135,6 +135,21 @@ export const TableLogic = Extension.create({
     const ext = this;
     const rowKey = new PluginKey("awRowResize");
     const EDGE = 4;
+    /** İmleç bir tablonun sol dış çizgisine (ilk sütunun sol kenarı) yakınsa tabloyu bul. */
+    const leftEdge = (view: any, ev: MouseEvent): { td: HTMLElement; pos: number; table: any } | null => {
+      const t = ev.target as HTMLElement | null;
+      const td = t?.closest?.("td,th") as HTMLElement | null;
+      if (!td || !view.dom.contains(td)) return null;
+      const tr = td.parentElement as HTMLElement;
+      if (td !== tr.firstElementChild) return null;
+      const c = td.getBoundingClientRect();
+      if (Math.abs(ev.clientX - c.left) > EDGE) return null;
+      const inside = view.posAtDOM(td, 0);
+      const $p = view.state.doc.resolve(inside);
+      // yalnızca en dıştaki değil, bu hücrenin ait olduğu tablo
+      for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "table") return { td, pos: $p.before(d), table: $p.node(d) };
+      return null;
+    };
     /** İmleç bir satırın alt çizgisine yakınsa o satırın DOM'unu ve doc konumunu bul. */
     const rowAt = (view: any, ev: MouseEvent): { tr: HTMLElement; pos: number } | null => {
       const t = ev.target as HTMLElement | null;
@@ -169,6 +184,65 @@ export const TableLogic = Extension.create({
               return false;
             });
             return decos.length ? DecorationSet.create(state.doc, decos) : null;
+          },
+        },
+      }),
+      // tablonun SOL dış çerçevesini tutup sağa/sola kaydırma: tablo konumu (girinti) ve ilk sütun genişliği birlikte değişir
+      new Plugin({
+        key: new PluginKey("awTableLeftEdge"),
+        props: {
+          handleDOMEvents: {
+            mousemove(view: any, ev: MouseEvent) {
+              if (ev.buttons) return false;
+              const hit = leftEdge(view, ev);
+              if (hit) view.dom.style.cursor = "col-resize";
+              else if (view.dom.style.cursor === "col-resize" && !view.dom.querySelector(".resize-cursor")) view.dom.style.cursor = "";
+              return false;
+            },
+            mousedown(view: any, ev: MouseEvent) {
+              const hit = leftEdge(view, ev);
+              if (!hit) return false;
+              ev.preventDefault();
+              const scale = (() => { const r = view.dom.getBoundingClientRect(); return r.width / ((view.dom as HTMLElement).offsetWidth || r.width) || 1; })();
+              const x0 = ev.clientX;
+              const w0 = hit.td.getBoundingClientRect().width / scale;
+              const tableEl = hit.td.closest("table") as HTMLElement | null;
+              const ind0 = Number(hit.table.attrs.indent) || 0;
+              let dx = 0;
+              const move = (e2: MouseEvent) => {
+                dx = Math.round((e2.clientX - x0) / scale);
+                dx = Math.min(dx, Math.round(w0 - 24));
+                if (tableEl) { tableEl.style.marginLeft = ind0 + dx + "px"; }
+                hit.td.style.width = w0 - dx + "px";
+              };
+              const up = () => {
+                window.removeEventListener("mousemove", move, true);
+                window.removeEventListener("mouseup", up, true);
+                if (tableEl) tableEl.style.marginLeft = "";
+                hit.td.style.width = "";
+                if (!dx) return;
+                const tbl = view.state.doc.nodeAt(hit.pos);
+                if (!tbl || tbl.type.name !== "table") return;
+                const tr = view.state.tr;
+                const map = TableMap.get(tbl);
+                const seen = new Set<number>();
+                for (let r = 0; r < map.height; r++) {
+                  const off = map.map[r * map.width];
+                  if (seen.has(off)) continue;
+                  seen.add(off);
+                  const cell = tbl.nodeAt(off);
+                  if (!cell) continue;
+                  const cw: number[] = Array.isArray(cell.attrs.colwidth) ? [...cell.attrs.colwidth] : [Math.round(w0)];
+                  cw[0] = Math.max(24, Math.round((cw[0] || w0) - dx));
+                  tr.setNodeMarkup(hit.pos + 1 + off, undefined, { ...cell.attrs, colwidth: cw });
+                }
+                tr.setNodeMarkup(hit.pos, undefined, { ...tbl.attrs, indent: ind0 + dx, align: null });
+                view.dispatch(tr);
+              };
+              window.addEventListener("mousemove", move, true);
+              window.addEventListener("mouseup", up, true);
+              return true;
+            },
           },
         },
       }),

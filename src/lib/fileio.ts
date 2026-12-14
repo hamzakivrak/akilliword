@@ -358,11 +358,23 @@ export interface SaveResult {
   name: string;
   handle?: any;
   path?: string;
+  ext?: string;
 }
 
-export async function saveBytes(opts: { suggestedName: string; bytes: Uint8Array; mime: string; handle?: any; path?: string; saveAs?: boolean }): Promise<SaveResult | null> {
+const normExt = (n: string) => { const e = (n.split(".").pop() || "docx").toLowerCase(); return e === "htm" ? "html" : e === "markdown" ? "md" : e; };
+
+/** make verilirse kayıt penceresinde tür seçilebilir (docx varsayılan); bayt'lar pencere kapandıktan sonra seçilen türe göre üretilir. */
+export async function saveBytes(opts: { suggestedName: string; bytes?: Uint8Array; mime: string; handle?: any; path?: string; saveAs?: boolean; make?: (ext: string) => Promise<{ bytes: Uint8Array; mime: string }> }): Promise<SaveResult | null> {
   const ext = opts.suggestedName.split(".").pop() || "docx";
-  const arrBuf = opts.bytes.buffer.slice(opts.bytes.byteOffset, opts.bytes.byteOffset + opts.bytes.byteLength) as ArrayBuffer;
+  const choose = !!opts.make;
+  const types = SAVE_TYPES.map((t) => ({ description: t.label, accept: { [t.mime]: ["." + t.ext, ...(t.ext === "html" ? [".htm"] : [])] } }));
+  let bytes = opts.bytes as Uint8Array;
+  const finalize = async (name: string) => {
+    const e2 = normExt(name);
+    if (opts.make) { const r = await opts.make(e2); bytes = r.bytes; }
+    return e2;
+  };
+  const buf = () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
   if (isTauri()) {
     try {
@@ -370,12 +382,13 @@ export async function saveBytes(opts: { suggestedName: string; bytes: Uint8Array
       const { writeFile } = await import("@tauri-apps/plugin-fs");
       let path = opts.path;
       if (!path || opts.saveAs) {
-        const chosen = await save({ defaultPath: opts.suggestedName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+        const chosen = await save({ defaultPath: opts.suggestedName, filters: choose ? SAVE_TYPES.map((t) => ({ name: t.label, extensions: t.ext === "html" ? ["html", "htm"] : [t.ext] })) : [{ name: ext.toUpperCase(), extensions: [ext] }] });
         if (!chosen) return null;
         path = chosen as string;
       }
-      await writeFile(path, opts.bytes);
-      return { name: baseName(path), path };
+      const e2 = await finalize(path);
+      await writeFile(path, bytes);
+      return { name: baseName(path), path, ext: e2 };
     } catch (e: any) {
       throw new Error("Kaydedilemedi: " + (e?.message || e));
     }
@@ -387,7 +400,7 @@ export async function saveBytes(opts: { suggestedName: string; bytes: Uint8Array
       const perm = opts.handle.queryPermission ? await opts.handle.queryPermission({ mode: "readwrite" }) : "granted";
       if (perm !== "granted" && opts.handle.requestPermission) await opts.handle.requestPermission({ mode: "readwrite" });
       const wr = await opts.handle.createWritable();
-      await wr.write(arrBuf);
+      await wr.write(buf());
       await wr.close();
       return { name: opts.handle.name || opts.suggestedName, handle: opts.handle };
     } catch (e: any) {
@@ -397,18 +410,20 @@ export async function saveBytes(opts: { suggestedName: string; bytes: Uint8Array
   }
   if (w.showSaveFilePicker) {
     try {
-      const handle = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, types: [{ description: ext.toUpperCase(), accept: { [opts.mime]: ["." + ext] } }] });
+      const handle = await w.showSaveFilePicker({ suggestedName: opts.suggestedName, types: choose ? types : [{ description: ext.toUpperCase(), accept: { [opts.mime]: ["." + ext] } }] });
+      const e2 = await finalize(handle.name);
       const wr = await handle.createWritable();
-      await wr.write(arrBuf);
+      await wr.write(buf());
       await wr.close();
-      return { name: handle.name, handle };
+      return { name: handle.name, handle, ext: e2 };
     } catch (e: any) {
       if (e?.name === "AbortError") return null;
       throw e;
     }
   }
-  downloadBytes(opts.suggestedName, opts.bytes, opts.mime);
-  return { name: opts.suggestedName };
+  if (opts.make) await finalize(opts.suggestedName);
+  downloadBytes(opts.suggestedName, bytes, opts.mime);
+  return { name: opts.suggestedName, ext: normExt(opts.suggestedName) };
 }
 
 export function downloadBytes(name: string, bytes: Uint8Array, mime: string) {
