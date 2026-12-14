@@ -352,3 +352,8 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .ProseMirror h1[data-num="simple"]::before { content: counter(awh1) ". "; }
 .ProseMirror h2[data-num="simple"]::before { content: counter(awh2, lower-alpha) ") "; }
 .ProseMirror h3[data-num="simple"]::before { content: counter(awh3, lower-roman) ") "; }
+
+.aw-mhandle { position: absolute; left: 0; right: 0; height: 9px; cursor: row-resize; z-index: 35; pointer-events: auto; border-top: 2px dashed #2563eb; }
+.aw-mhandle:hover { background: rgba(37,99,235,.15); }
+.aw-mhandle span { position: absolute; right: 6px; top: 2px; font: 10px system-ui, sans-serif; color: #2563eb; background: #fff; padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.aw-ruler .ind.fl { bottom: auto; top: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }

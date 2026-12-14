@@ -12,6 +12,8 @@ export interface JNode {
 }
 
 /** Üst bilgi / alt bilgi / antet bölgesi. Metinlerde {sayfa} {toplam} {tarih} {baslik} kullanılabilir. */
+export type RegionPages = "all" | "notFirst" | "firstOnly" | "odd" | "even";
+
 export interface Region {
   left: string;
   center: string;
@@ -24,6 +26,7 @@ export interface Region {
   titleAlign: "left" | "center" | "right";
   fontSize: number; // pt
   color?: string;
+  pages?: RegionPages; // bu üst/alt bilgi hangi sayfalarda görünür (varsayılan: hepsi)
   blocks?: JNode[]; // tam içerik (tablo/resim/hizalama dahil); varsa üstteki alanlara göre önceliklidir
 }
 

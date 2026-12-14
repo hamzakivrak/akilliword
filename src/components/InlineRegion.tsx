@@ -3,7 +3,8 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { buildExtensions } from "../editor/extensions";
 import { legacyToBlocks } from "../editor/regionHtml";
 import { loadImageFile } from "../lib/imageUtil";
-import type { Region } from "../types";
+import type { Region, RegionPages } from "../types";
+import { REGION_PAGES } from "../lib/regionPages";
 
 /** Üst bilgi / alt bilgi / antet: sayfanın üzerinde, yerinde düzenleme. */
 export default function InlineRegion({ region, kind, showFirstToggle, diffFirst, onSave, onCancel, onDialog, innerRef }: {
@@ -18,6 +19,12 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
 }) {
   const [fs, setFs] = useState(region.fontSize || 10);
   const [diff, setDiff] = useState(diffFirst);
+  const [pg, setPg] = useState<RegionPages>(region.pages || "all");
+  const edRef = useRef<any>(null);
+  const putImage = async (f: File) => {
+    const img = await loadImageFile(f, 1400);
+    edRef.current?.chain().focus().setImage({ src: img.src, width: Math.min(img.width, 140) } as any).run();
+  };
   const [, setTick] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const exts = useMemo(() => buildExtensions().filter((e: any) => e.name !== "pagination"), []);
@@ -25,8 +32,21 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     extensions: exts,
     content: { type: "doc", content: region.blocks && region.blocks.length ? region.blocks : legacyToBlocks(region) } as any,
     autofocus: "end",
-    editorProps: { attributes: { class: "aw-inline-region-ed", spellcheck: "true", lang: "tr" } },
+    editorProps: {
+      attributes: { class: "aw-inline-region-ed", spellcheck: "true", lang: "tr" },
+      handlePaste: (_v, ev) => {
+        const fs = Array.from((ev as ClipboardEvent).clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));
+        if (!fs.length) return false;
+        ev.preventDefault(); fs.forEach((f) => void putImage(f)); return true;
+      },
+      handleDrop: (_v, ev) => {
+        const fs = Array.from((ev as DragEvent).dataTransfer?.files || []).filter((f) => f.type.startsWith("image/"));
+        if (!fs.length) return false;
+        ev.preventDefault(); fs.forEach((f) => void putImage(f)); return true;
+      },
+    },
   });
+  edRef.current = ed;
   useEffect(() => {
     if (!ed) return;
     const f = () => setTick((n) => n + 1);
@@ -39,7 +59,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
   const save = () => {
     const blocks = ed.getJSON().content || [];
     const empty = blocks.every((b: any) => b.type === "paragraph" && !(b.content || []).length);
-    onSave({ ...region, blocks: empty ? undefined : blocks, fontSize: fs, left: "", center: "", right: "", title: "", subtitle: "", image: undefined }, diff);
+    onSave({ ...region, pages: kind === "first" ? undefined : pg, blocks: empty ? undefined : blocks, fontSize: fs, left: "", center: "", right: "", title: "", subtitle: "", image: undefined }, diff);
   };
   const B = (label: string, run: () => void, title?: string, on?: boolean) => (
     <button className={"aw-ir-btn" + (on ? " on" : "")} title={title || label} onMouseDown={(e) => e.preventDefault()} onClick={run}>{label}</button>
@@ -74,6 +94,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
         {B("{sayfa}", () => chain().insertContent("{sayfa}").run(), "Sayfa numarası")}
         {B("{toplam}", () => chain().insertContent("{toplam}").run(), "Toplam sayfa")}
         <label title="Yazı boyutu (pt)">pt <input type="number" min={6} max={40} style={{ width: 48 }} value={fs} onChange={(e) => setFs(parseFloat(e.target.value) || 10)} /></label>
+        {kind !== "first" && <label title="Bu üst/alt bilgi hangi sayfalarda görünsün">sayfalar <select value={pg} onChange={(e) => setPg(e.target.value as RegionPages)} style={{ fontSize: 12 }}>{REGION_PAGES.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>}
         {showFirstToggle && <label title="İlk sayfada farklı antet"><input type="checkbox" checked={diff} onChange={(e) => setDiff(e.target.checked)} /> ilk sayfa farklı</label>}
         <span style={{ flex: 1 }} />
         <button className="aw-ir-btn" onClick={onDialog} title="Ayrı pencerede düzenle">⧉</button>

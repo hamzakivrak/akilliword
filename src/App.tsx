@@ -99,12 +99,28 @@ async function printDoc(tab: DocTab) {
   const imgBox = (pos: "top" | "bottom", r: any, dist: number) => `@${pos}-center { content: url("${r.url}"); width: ${d.w - m.left - m.right}cm; vertical-align: ${pos === "top" ? "top" : "bottom"}; padding-${pos}: ${dist}cm; }`;
   const counterBox = (r: any) => (r?.counter ? `@bottom-${r.counter.align} { content: ${r.counter.expr}; font-size: ${p.footer.fontSize}pt; vertical-align: bottom; padding-bottom: ${p.footerDistance}cm; }` : "");
   const hdrImg = pr.header ? imgBox("top", pr.header, p.headerDistance) : "";
+  const cs = ["left", "center", "right"] as const;
+  const hdrText = cs.map((c) => (pr.header ? "" : box(`top-${c}`, place("header", c)))).join(" ");
+  const ftrText = cs.map((c) => (pr.footer ? "" : box(`bottom-${c}`, place("footer", c)))).join(" ");
+  const ftrImg = pr.footer ? imgBox("bottom", pr.footer, p.footerDistance) + counterBox(pr.footer) : "";
+  const hdrAll = hdrImg + " " + hdrText, ftrAll = ftrImg + " " + ftrText;
+  const noneT = cs.map((c) => `@top-${c} { content: none }`).join(" "), noneB = cs.map((c) => `@bottom-${c} { content: none }`).join(" ");
+  // "hangi sayfalarda": ilk/tek/çift sayfa seçicileriyle kutular kapatılır veya yeniden açılır
+  const pgRules = (pg: string | undefined, all: string, none: string, firstOk: boolean) => {
+    if (pg === "notFirst" && firstOk) return `@page :first { ${none} }`;
+    if (pg === "firstOnly" && firstOk) return `@page :first { ${all} }`;
+    if (pg === "odd") return `@page :left { ${none} }`;
+    if (pg === "even") return `@page :right { ${none} }`;
+    return "";
+  };
+  const hPg = p.header.pages, fPg = p.footer.pages;
   const css = [
     `@page { size: ${d.w}cm ${d.h}cm; margin: ${topM(pr.header)}cm ${m.right}cm ${botM(pr.footer)}cm ${m.left}cm;`,
-    hdrImg,
-    pr.footer ? imgBox("bottom", pr.footer, p.footerDistance) + counterBox(pr.footer) : "",
-    ...(["left", "center", "right"] as const).flatMap((c) => [pr.header ? "" : box(`top-${c}`, place("header", c)), pr.footer ? "" : box(`bottom-${c}`, place("footer", c))]),
+    hPg === "firstOnly" && !p.differentFirstPage ? "" : hdrAll,
+    fPg === "firstOnly" ? "" : ftrAll,
     `}`,
+    pgRules(hPg, hdrAll, noneT, !p.differentFirstPage),
+    pgRules(fPg, ftrAll, noneB, true),
     p.differentFirstPage && pr.first ? `@page :first { margin-top: ${topM(pr.first)}cm; ${imgBox("top", pr.first, p.headerDistance)} }` : "",
     p.differentFirstPage && !pr.first ? `@page :first { ${(["left", "center", "right"] as const).map((c) => box(`top-${c}`, toContent(((p.firstHeader as any)[c] || "") + (c === "center" ? [p.firstHeader.title, p.firstHeader.subtitle].filter(Boolean).join("\n") : ""), null))).join(" ")} ${n.excludeFirst ? "@bottom-center { content: none } @bottom-left { content: none } @bottom-right { content: none }" : ""} }` : "",
   ].join("\n");
@@ -601,7 +617,7 @@ export default function App() {
         <div className="aw-brand">AkıllıWord</div>
         <div className="aw-tabs">
           {tabs.map((t) => (
-            <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={() => requestClose(t.id)} onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: t.id }); }} title={t.title}>
+            <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={(e) => { if (e.button === 1) requestClose(t.id); }} onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: t.id }); }} title={t.title}>
               {isDirty(t) && <span className="dot" />}
               <span className="t">{t.title}</span>
               <span className="x" onClick={(e) => { e.stopPropagation(); requestClose(t.id); }}>✕</span>
@@ -644,9 +660,7 @@ export default function App() {
             <MenuItem label="Yeni belge" onClick={() => { close(); act("newDoc"); }} />
             <Sep />
             <MenuItem label="Kaydet" k="Ctrl+S" onClick={on(() => saveTab(tt))} />
-            <MenuItem label="Farklı kaydet… (tür seçilebilir)" k="Ctrl+Shift+S" onClick={on(() => saveTab(tt, "choose"))} />
-            <div className="aw-mh">Şu türde kaydet</div>
-            {SAVE_TYPES.map((st) => <MenuItem key={st.ext} label={st.label} onClick={on(() => saveTab(tt, st.ext))} />)}
+            <MenuItem label="Farklı kaydet…" k="Ctrl+Shift+S" onClick={on(() => saveTab(tt, "choose"))} />
             <Sep />
             <MenuItem label="Yazdır / PDF" onClick={on(() => printDoc(tt))} />
             <Sep />

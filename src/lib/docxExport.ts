@@ -1,4 +1,5 @@
 import { nextHeadNumber } from "./headNum";
+import { regionOnPage } from "./regionPages";
 import {
   AlignmentType,
   BorderStyle,
@@ -813,18 +814,31 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
     const ps = await regionContent(region, inj);
     return ps.length ? new Footer({ children: ps as any }) : undefined;
   };
-  const titlePage = firstTitle || n.excludeFirst;
+  // hangi sayfalarda: 1., 2., 3. sayfa örnekleriyle ilk/çift/varsayılan üst-alt bilgi türleri belirlenir
+  const pgH = page.header.pages || "all", pgF = page.footer.pages || "all";
+  const needEven = [pgH, pgF].some((x) => x === "odd" || x === "even");
+  const titlePage = firstTitle || n.excludeFirst || [pgH, pgF].some((x) => x === "notFirst" || x === "firstOnly");
+  const emptyH = () => new Header({ children: [new Paragraph({ children: [] })] });
+  const emptyF = () => new Footer({ children: [new Paragraph({ children: [] })] });
   const headers: any = {};
   const footers: any = {};
-  const hDef = await makeHeader(page.header, true);
+  const hReg = await makeHeader(page.header, true);
+  const fReg = await makeFooter(page.footer, true);
+  const pick = <T,>(reg: T | undefined, r: Region, pg: number, empty: () => T): T | undefined => (regionOnPage(r, pg) ? reg : empty());
+  const hDef = pick(hReg, page.header, 3, emptyH);
   if (hDef) headers.default = hDef;
-  const fDef = await makeFooter(page.footer, true);
+  const fDef = pick(fReg, page.footer, 3, emptyF);
   if (fDef) footers.default = fDef;
+  if (needEven) {
+    const hE = pick(hReg, page.header, 2, emptyH);
+    if (hE) headers.even = hE;
+    const fE = pick(fReg, page.footer, 2, emptyF);
+    if (fE) footers.even = fE;
+  }
   if (titlePage) {
-    const firstRegion = firstTitle ? page.firstHeader : page.header;
-    const hFirst = await makeHeader(firstRegion, !n.excludeFirst);
+    const hFirst = firstTitle ? await makeHeader(page.firstHeader, !n.excludeFirst) : n.excludeFirst && regionOnPage(page.header, 1) ? await makeHeader(page.header, false) : pick(hReg, page.header, 1, emptyH);
     if (hFirst) headers.first = hFirst;
-    const fFirst = await makeFooter(page.footer, !n.excludeFirst);
+    const fFirst = n.excludeFirst && regionOnPage(page.footer, 1) ? await makeFooter(page.footer, false) : pick(fReg, page.footer, 1, emptyF);
     if (fFirst) footers.first = fFirst;
   }
 
@@ -847,6 +861,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
     : undefined;
 
   return new Document({
+    evenAndOddHeaderAndFooters: needEven || undefined,
     creator: input.author || "AkıllıWord",
     title: input.title.replace(/\.[^.]+$/, ""),
     description: "AkıllıWord ile hazırlandı",

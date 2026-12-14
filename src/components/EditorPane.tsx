@@ -8,6 +8,7 @@ import { buildExtensions } from "../editor/extensions";
 import { chooseFromPopup, PopupState } from "../editor/variables";
 import { repaste } from "../editor/paste";
 import { currentTable } from "../editor/tables";
+import { regionOnPage } from "../lib/regionPages";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
 
@@ -74,7 +75,23 @@ function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, 
   );
 }
 
-function Ruler({ tab, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; scale: number; left: number; scrollLeft: number; onPage: PaneProps["onPage"]; wpx: number }) {
+function MarginHandle({ y, label, onDrag }: { y: number; label: string; onDrag: (dyPx: number) => void }) {
+  return (
+    <div title={label} className="aw-mhandle" style={{ top: y - 4 }}
+      onPointerDown={(e) => {
+        e.preventDefault(); e.stopPropagation();
+        const el = e.currentTarget as HTMLElement;
+        el.setPointerCapture(e.pointerId);
+        let last = e.clientY;
+        const move = (ev: PointerEvent) => { onDrag(ev.clientY - last); last = ev.clientY; };
+        const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      }}><span>{label}</span></div>
+  );
+}
+
+function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; ed: any; scale: number; left: number; scrollLeft: number; onPage: PaneProps["onPage"]; wpx: number }) {
   const p = tab.page;
   const d = pageDims(p);
   const ticks: React.ReactNode[] = [];
@@ -104,6 +121,29 @@ function Ruler({ tab, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; sca
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
   };
+  // seçili paragrafın girinti işaretçileri (üstteki: ilk satır, alttaki: sol girinti)
+  let par: any = null;
+  try {
+    if (ed && !ed.isDestroyed && (ed.isActive("paragraph") || ed.isActive("heading")) && !ed.isActive("listItem") && !ed.isActive("tableCell") && !ed.isActive("tableHeader")) {
+      par = ed.isActive("heading") ? ed.getAttributes("heading") : ed.getAttributes("paragraph");
+    }
+  } catch { par = null; }
+  const ind = Number(par?.indent) || 0, fl = Number(par?.firstLine) || 0;
+  const dragInd = (which: "first" | "left") => (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const sx = e.clientX, i0 = ind, f0 = fl;
+    const snap = (v: number) => Math.round(v * 20) / 20;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - sx) / scale / PX_PER_CM;
+      if (which === "first") (ed.commands as any).setFirstLine(snap(Math.max(-i0, f0 + dx)));
+      else (ed.commands as any).setIndent(snap(Math.max(0, i0 + dx)));
+    };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
   return (
     <div className="aw-ruler" title="Kenar boşluklarını sürükleyerek ayarlayın">
       <div className="inner" style={{ width: wpx, transform: `translateX(${left - scrollLeft}px) scale(${scale})` }}>
@@ -112,6 +152,8 @@ function Ruler({ tab, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; sca
         {ticks}
         <span className="mh" style={{ left: p.margins.left * PX_PER_CM }} onPointerDown={startDrag("left")} />
         <span className="mh" style={{ left: wpx - p.margins.right * PX_PER_CM }} onPointerDown={startDrag("right")} />
+        {par && <span className="ind fl" title="İlk satır girintisi (sürükleyin)" style={{ left: (p.margins.left + ind + fl) * PX_PER_CM }} onPointerDown={dragInd("first")} />}
+        {par && <span className="ind" title="Paragraf sol girintisi (sürükleyin)" style={{ left: (p.margins.left + ind) * PX_PER_CM }} onPointerDown={dragInd("left")} />}
       </div>
     </div>
   );
@@ -322,6 +364,17 @@ export default function EditorPane(props: PaneProps) {
   const numInHeader = pos.startsWith("header");
 
   const [editing, setEditing] = useState<{ kind: "header" | "first" | "footer"; sheet: number } | null>(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const marginAcc = useRef(0);
+  /** Üst/alt boşluk sınırını sürükleme: piksel farkı cm'ye çevrilip kenar boşluğuna eklenir. */
+  const marginDrag = (side: "top" | "bottom", dyPx: number) => {
+    const pg = pageRef.current;
+    marginAcc.current += dyPx / scale;
+    const cur = pg.margins[side];
+    const next = Math.round(Math.max(0.5, Math.min(12, cur + marginAcc.current / PX_PER_CM)) * 20) / 20;
+    if (next !== cur) { marginAcc.current = 0; props.onPage(tab.id, { margins: { ...pg.margins, [side]: next } }); }
+  };
   const sheets = useMemo(() => {
     const out: React.ReactNode[] = [];
     for (let i = 0; i < pages; i++) {
@@ -340,12 +393,14 @@ export default function EditorPane(props: PaneProps) {
             const inset = b.offsetFrom === "text" ? { top: mT - sp - b.widthPx, bottom: mB - sp - b.widthPx, left: mL - sp - b.widthPx, right: mR - sp - b.widthPx } : { top: sp, bottom: sp, left: sp, right: sp };
             return <div style={{ position: "absolute", ...inset, border: `${Math.max(b.widthPx, st === "double" ? 3 : 1)}px ${st} ${b.color}`, pointerEvents: "none" }} />;
           })()}
+          {editing && editing.sheet === i && editing.kind !== "footer" && <MarginHandle y={mT} label="Üst boşluk sınırı — sürükleyin" onDrag={(dy) => marginDrag("top", dy)} />}
+          {editing && editing.sheet === i && editing.kind === "footer" && <MarginHandle y={H - mB} label="Alt boşluk sınırı — sürükleyin" onDrag={(dy) => marginDrag("bottom", -dy)} />}
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, top: cmToPx(page.headerDistance) }}>
             {editing && editing.sheet === i && editing.kind === (first ? "first" : "header") ? (
               <InlineRegion region={hdr} kind={editing.kind} showFirstToggle diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[hk] = el)}
                 onSave={(r, d) => { props.onPage(tab.id, { [first ? "firstHeader" : "header"]: r, differentFirstPage: d } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion(first ? "first" : "header"); }} />
-            ) : (
+            ) : !first && !regionOnPage(hdr, n) ? null : (
             <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => setEditing({ kind: first ? "first" : "header", sheet: i })} />
             )}
           </div>
@@ -354,7 +409,7 @@ export default function EditorPane(props: PaneProps) {
               <InlineRegion region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
                 onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion("footer"); }} />
-            ) : (
+            ) : !regionOnPage(page.footer, n) ? null : (
             <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => setEditing({ kind: "footer", sheet: i })} />
             )}
           </div>
@@ -378,7 +433,7 @@ export default function EditorPane(props: PaneProps) {
 
   return (
     <div className={"aw-pane" + (props.focused ? " focus" : "")} onMouseDownCapture={props.onFocus} onTouchStartCapture={props.onFocus}>
-      {cfg.showRuler && <Ruler tab={tab} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
+      {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
       <div className="aw-scroll" ref={scrollRef}>
         <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
           <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})` }}
