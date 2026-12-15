@@ -8,7 +8,7 @@ import type { SmartVariable } from "../types";
 
 const OPS: [string, string][] = [
   ["summary", "Özet istatistikler (ortalama, medyan, mod, std…)"], ["mean", "Ortalama"], ["sum", "Toplam"], ["count", "Say"], ["median", "Medyan"], ["mode", "Mod"],
-  ["min", "En küçük"], ["max", "En büyük"], ["std", "Standart sapma"], ["freq", "Frekans dağılımı"], ["group", "Gruplayarak hesapla"], ["top", "İlk N (sıralı)"],
+  ["min", "En küçük"], ["max", "En büyük"], ["std", "Standart sapma"], ["freq", "Frekans dağılımı"], ["group", "Gruplayarak hesapla (her X için A, B toplamı/sayısı)"], ["pivot", "Çapraz tablo (satır × sütun)"], ["top", "İlk N (sıralı)"],
   ["corr", "İki değişken ilişkisi (korelasyon + dağılım grafiği)"], ["hist", "Histogram"], ["series", "Kayıt sırasına göre değişim"],
 ];
 
@@ -19,7 +19,11 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
   const [err, setErr] = useState("");
   const [results, setResults] = useState<StatResult[]>([]);
   const [pick, setPick] = useState<Record<string, boolean>>({});
-  const [f, setF] = useState<{ op: string; col: string; by: string; agg: Agg; chart: string; x: string; y: string; top: string; fcol: string; fop: string; fval: string }>({ op: "summary", col: "", by: "", agg: "mean", chart: "", x: "", y: "", top: "", fcol: "", fop: "=", fval: "" });
+  const [f, setF] = useState<{ op: string; chart: string; x: string; y: string; top: string; across: string; fcol: string; fop: string; fval: string; sort: string }>({ op: "group", chart: "", x: "", y: "", top: "", across: "", fcol: "", fop: "=", fval: "", sort: "" });
+  const [bys, setBys] = useState<string[]>([]);
+  const [cols, setCols] = useState<string[]>([]);
+  const [aggs, setAggs] = useState<Record<string, Agg>>({});
+  const tog = (arr: string[], set: (a: string[]) => void, v: string) => set(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
   const set = (k: string, v: string) => setF((o) => ({ ...o, [k]: v }));
   const head = db?.rows[0] || [];
   const numCols = useMemo(() => head.filter((_, i) => db && isNumericCol(db, i)), [db]);
@@ -30,15 +34,31 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
     for (const p of plans) out.push(runPlan(db, p));
     setResults(out);
     const pk: Record<string, boolean> = {};
-    out.forEach((r) => r.scalars.forEach((s) => (pk[s.key] = true)));
+    out.forEach((r) => r.scalars.forEach((s) => (pk[s.key] = !s.off)));
     setPick(pk);
   };
   const runManual = () => {
     setErr("");
     try {
-      const p: StatPlan = { op: f.op as any, col: f.col || undefined, by: f.by || undefined, agg: f.agg, x: f.x || undefined, y: f.y || undefined, chart: (f.chart || undefined) as any, top: Number(f.top) || undefined };
-      if (f.fcol && f.fval) p.filter = [{ col: f.fcol, op: f.fop as any, value: f.fval }];
-      exec([p]);
+      const flt = f.fcol && f.fval ? { filter: [{ col: f.fcol, op: f.fop as any, value: f.fval }] } : {};
+      const base: Partial<StatPlan> = { chart: (f.chart || undefined) as any, top: Number(f.top) || undefined, sort: (f.sort || undefined) as any, ...flt };
+      const ag = (c: string): Agg => aggs[c] || (numCols.includes(c) ? "sum" : "count");
+      let plans: StatPlan[] = [];
+      if (f.op === "group" || f.op === "top") {
+        if (!bys.length) throw new Error("“Neye göre” bölümünden en az bir sütun seçin.");
+        plans = [{ ...base, op: f.op as any, by: bys, col: cols, agg: cols.map(ag) }];
+      } else if (f.op === "pivot") {
+        if (!bys.length || !f.across) throw new Error("Çapraz tablo için “Neye göre” bölümünden satır sütunu ve “Çapraz sütun” seçin.");
+        plans = [{ ...base, op: "pivot", by: bys, across: f.across, col: cols.slice(0, 1), agg: cols.slice(0, 1).map(ag) }];
+      } else if (f.op === "corr") {
+        plans = [{ ...base, op: "corr", x: f.x, y: f.y }];
+      } else if (f.op === "count" && !cols.length) {
+        plans = [{ ...base, op: "count" }];
+      } else {
+        if (!cols.length) throw new Error("“Neyin değeri” bölümünden en az bir sütun seçin.");
+        plans = cols.map((c) => ({ ...base, op: f.op as any, col: c, by: bys[0] }));
+      }
+      exec(plans);
     } catch (e: any) { setResults([]); setErr(e?.message || String(e)); }
   };
   const runAi = async () => {
@@ -71,7 +91,7 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
   const sel = (k: string, label: string, opts: string[], blank = "— seçin —") => (
     <label className="aw-fld"><span>{label}</span><select className="aw-in" value={(f as any)[k]} onChange={(e) => set(k, e.target.value)}><option value="">{blank}</option>{opts.map((o) => <option key={o}>{o}</option>)}</select></label>
   );
-  const needs = { col: !["corr", "count"].includes(f.op), by: ["group", "top"].includes(f.op), xy: f.op === "corr" };
+  
 
   return (
     <Modal title={`Analiz: ${db.name}`} size="wide" onClose={close} footer={<button className="aw-secondary" onClick={close}>Kapat</button>}>
@@ -85,13 +105,38 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
       <div className="aw-h">Elle seçim</div>
       <div className="aw-row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
         <label className="aw-fld"><span>İşlem</span><select className="aw-in" value={f.op} onChange={(e) => set("op", e.target.value)}>{OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        {needs.col && sel("col", f.op === "freq" ? "Sütun" : "Değer sütunu", f.op === "freq" ? head : numCols.length ? numCols : head)}
-        {needs.by && sel("by", "Gruplama sütunu", head)}
-        {f.op === "group" && <label className="aw-fld"><span>Hesap</span><select className="aw-in" value={f.agg} onChange={(e) => set("agg", e.target.value)}><option value="sum">Toplam</option><option value="mean">Ortalama</option><option value="count">Adet</option><option value="median">Medyan</option><option value="min">En küçük</option><option value="max">En büyük</option></select></label>}
-        {needs.xy && <>{sel("x", "X değişkeni", numCols.length ? numCols : head)}{sel("y", "Y değişkeni", numCols.length ? numCols : head)}</>}
-        {["freq", "group", "top"].includes(f.op) && <label className="aw-fld"><span>İlk N</span><input className="aw-in" style={{ width: 60 }} value={f.top} onChange={(e) => set("top", e.target.value.replace(/\D/g, ""))} /></label>}
+        {f.op === "pivot" && sel("across", "Çapraz sütun (sütun başlıkları)", head)}
+        {["group", "top", "pivot", "freq"].includes(f.op) && <label className="aw-fld"><span>İlk N</span><input className="aw-in" style={{ width: 60 }} value={f.top} onChange={(e) => set("top", e.target.value.replace(/\D/g, ""))} /></label>}
+        {["group", "top", "freq"].includes(f.op) && <label className="aw-fld"><span>Sıralama</span><select className="aw-in" value={f.sort} onChange={(e) => set("sort", e.target.value)}><option value="">Otomatik</option><option value="desc">Büyükten küçüğe</option><option value="asc">Küçükten büyüğe</option><option value="none">Dosya sırası</option></select></label>}
         <label className="aw-fld"><span>Grafik</span><select className="aw-in" value={f.chart} onChange={(e) => set("chart", e.target.value)}><option value="">Otomatik</option><option value="bar">Çubuk</option><option value="line">Çizgi</option><option value="pie">Pasta</option><option value="none">Grafik yok</option></select></label>
       </div>
+      {f.op === "corr" ? (
+        <div className="aw-row" style={{ flexWrap: "wrap" }}>{sel("x", "X değişkeni", numCols.length ? numCols : head)}{sel("y", "Y değişkeni", numCols.length ? numCols : head)}</div>
+      ) : (
+        <div className="aw-colpick">
+          {!["freq", "hist", "summary", "mean", "sum", "count", "median", "mode", "min", "max", "std", "series"].includes(f.op) || f.op === "series" ? (
+            <div>
+              <div className="aw-h">{f.op === "series" ? "Etiket (X ekseni, tek sütun)" : "Neye göre (gruplama — birden fazla seçilebilir)"}</div>
+              <div className="aw-chips">{head.map((h) => <label key={h} className={bys.includes(h) ? "on" : ""}><input type="checkbox" checked={bys.includes(h)} onChange={() => tog(bys, setBys, h)} />{h}</label>)}</div>
+            </div>
+          ) : null}
+          <div>
+            <div className="aw-h">{f.op === "pivot" ? "Neyin değeri (isteğe bağlı; boşsa kayıt sayılır)" : ["summary", "mean", "sum", "median", "mode", "min", "max", "std", "hist", "freq", "count"].includes(f.op) ? "Hangi sütun(lar)" : "Neyin değeri (hesaplanacak sütunlar — birden fazla seçilebilir)"}</div>
+            <div className="aw-chips">
+              {head.map((h) => (
+                <label key={h} className={cols.includes(h) ? "on" : ""}>
+                  <input type="checkbox" checked={cols.includes(h)} onChange={() => tog(cols, setCols, h)} />{h}
+                  {cols.includes(h) && ["group", "top", "pivot"].includes(f.op) && (
+                    <select value={aggs[h] || (numCols.includes(h) ? "sum" : "count")} onClick={(e) => e.stopPropagation()} onChange={(e) => setAggs({ ...aggs, [h]: e.target.value as Agg })}>
+                      <option value="sum">topla</option><option value="mean">ortalama</option><option value="count">say</option><option value="distinct">benzersiz say</option><option value="median">medyan</option><option value="min">en küçük</option><option value="max">en büyük</option>
+                    </select>
+                  )}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="aw-row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
         {sel("fcol", "Filtre sütunu", head, "— filtre yok —")}
         <label className="aw-fld"><span>Koşul</span><select className="aw-in" value={f.fop} onChange={(e) => set("fop", e.target.value)}>{["=", "!=", ">", "<", ">=", "<=", "contains"].map((o) => <option key={o} value={o}>{o === "contains" ? "içerir" : o}</option>)}</select></label>

@@ -69,28 +69,30 @@ export function pearson(x: number[], y: number[]) {
   return { r, r2: r * r, slope, intercept: my - slope * mx, n };
 }
 
-export type Agg = "sum" | "mean" | "count" | "median" | "min" | "max" | "std";
-const AGG_TR: Record<Agg, string> = { sum: "Toplam", mean: "Ortalama", count: "Adet", median: "Medyan", min: "En küçük", max: "En büyük", std: "Std. sapma" };
+export type Agg = "sum" | "mean" | "count" | "median" | "min" | "max" | "std" | "distinct";
+const AGG_TR: Record<Agg, string> = { sum: "Toplam", mean: "Ortalama", count: "Adet", median: "Medyan", min: "En küçük", max: "En büyük", std: "Std. sapma", distinct: "Benzersiz sayı" };
+const AGG_KEY: Record<Agg, string> = { sum: "toplam", mean: "ortalama", count: "adet", median: "medyan", min: "en_küçük", max: "en_büyük", std: "std_sapma", distinct: "benzersiz" };
 function aggregate(a: number[], g: Agg): number {
   switch (g) {
     case "sum": return sum(a); case "mean": return mean(a); case "count": return a.length; case "median": return median(a);
     case "min": return a.length ? Math.min(...a) : NaN; case "max": return a.length ? Math.max(...a) : NaN; case "std": return Math.sqrt(variance(a));
+    case "distinct": return a.length;
   }
 }
 
 export interface Filter { col: string; op: "=" | "!=" | ">" | "<" | ">=" | "<=" | "contains"; value: string }
-export type StatOp = "summary" | "count" | "sum" | "mean" | "median" | "mode" | "min" | "max" | "std" | "var" | "range" | "freq" | "group" | "corr" | "hist" | "series" | "top" | "percent";
+export type StatOp = "pivot" | "summary" | "count" | "sum" | "mean" | "median" | "mode" | "min" | "max" | "std" | "var" | "range" | "freq" | "group" | "corr" | "hist" | "series" | "top" | "percent";
 export interface StatPlan {
-  op: StatOp; col?: string; by?: string; agg?: Agg; x?: string; y?: string;
+  op: StatOp; col?: string | string[]; by?: string | string[]; agg?: Agg | Agg[]; across?: string; x?: string; y?: string;
   chart?: "bar" | "line" | "pie" | "hist" | "scatter" | "none"; title?: string; bins?: number; top?: number;
   sort?: "asc" | "desc" | "none"; filter?: Filter[];
 }
 export interface ChartSpec { type: "bar" | "line" | "pie" | "hist" | "scatter"; title: string; labels: string[]; series: { name: string; values: number[] }[]; xTitle?: string; yTitle?: string; points?: { x: number; y: number }[]; line?: { slope: number; intercept: number } }
-export interface StatScalar { key: string; label: string; value: string }
+export interface StatScalar { key: string; label: string; value: string; off?: boolean }
 export interface StatResult { title: string; header: string[]; rows: string[][]; scalars: StatScalar[]; chart?: ChartSpec; note?: string }
 
 const OP_TR: Record<string, string> = { count: "adet", sum: "toplam", mean: "ortalama", median: "medyan", mode: "mod", min: "en_küçük", max: "en_büyük", std: "std_sapma", var: "varyans", range: "aralık" };
-const keyOf = (col: string, suf: string) => "@@" + col.trim().replace(/\s+/g, "_") + "_" + suf;
+const keyOf = (col: string, suf: string) => "@@" + col.trim().replace(/\s*[\/\\]\s*/g, "_").replace(/\s+/g, "_") + "_" + suf;
 
 function filteredRows(db: DbTable, fl?: Filter[]): string[][] {
   let rows = db.rows.slice(1);
@@ -120,7 +122,20 @@ const need = (db: DbTable, name: string | undefined, what: string): number => {
 };
 const nums = (rows: string[][], c: number) => rows.map((r) => parseNum(r[c])).filter((v): v is number => v !== null);
 
-export function runPlan(db: DbTable, plan: StatPlan): StatResult {
+const arr = <T,>(v: T | T[] | undefined | null): T[] => (v === undefined || v === null || (v as any) === "" ? [] : Array.isArray(v) ? v : [v]);
+const slug = (s: string) => s.trim().replace(/\s*[\/\\]\s*/g, "_").replace(/\s+/g, "_");
+
+/** Bir değer sütununu seçilen hesapla toplar. count/distinct metin sütunlarında da çalışır. */
+function colAgg(rows: string[][], c: number, g: Agg): number {
+  if (g === "count") return rows.filter((r) => (r[c] ?? "").trim() !== "").length;
+  if (g === "distinct") return new Set(rows.map((r) => (r[c] ?? "").trim().toLocaleLowerCase("tr")).filter(Boolean)).size;
+  return aggregate(nums(rows, c), g);
+}
+
+export function runPlan(db: DbTable, plan0: StatPlan): StatResult {
+  if (plan0.op === "group" || plan0.op === "top") return runGroup(db, plan0);
+  if (plan0.op === "pivot") return runPivot(db, plan0);
+  const plan: StatPlan & { col?: string; by?: string; agg?: Agg } = { ...plan0, col: arr(plan0.col)[0], by: arr(plan0.by)[0], agg: arr(plan0.agg)[0] };
   const rows = filteredRows(db, plan.filter);
   const head = db.rows[0];
   const fnote = plan.filter?.length ? ` (filtre: ${plan.filter.map((f) => `${f.col} ${f.op} ${f.value}`).join(", ")})` : "";
@@ -175,23 +190,6 @@ export function runPlan(db: DbTable, plan: StatPlan): StatResult {
       chart: plan.chart === "none" ? undefined : { type: plan.chart === "pie" ? "pie" : "bar", title: title || `${head[c]} dağılımı`, labels: ent.map((e) => e[0]), series: [{ name: "Frekans", values: ent.map((e) => e[1]) }], xTitle: head[c], yTitle: "Frekans" },
     };
   }
-  if (plan.op === "group" || plan.op === "top") {
-    const b = need(db, plan.by, "Gruplama"), agg: Agg = plan.agg || (plan.col ? "sum" : "count");
-    const c = plan.col ? need(db, plan.col, "Değer") : -1;
-    const g = new Map<string, number[]>();
-    rows.forEach((r) => { const k = (r[b] ?? "").trim() || "(boş)"; const v = c >= 0 ? parseNum(r[c]) : 1; if (!g.has(k)) g.set(k, []); if (v !== null) g.get(k)!.push(v); });
-    let ent = [...g].map(([k, a]) => [k, aggregate(a, c < 0 ? "count" : agg), a.length] as [string, number, number]);
-    const so = plan.sort || (plan.op === "top" ? "desc" : "none");
-    if (so === "desc") ent.sort((x, y) => y[1] - x[1]); else if (so === "asc") ent.sort((x, y) => x[1] - y[1]);
-    if (plan.top) ent = ent.slice(0, plan.top);
-    const lab = c < 0 ? "Adet" : `${head[c]} ${AGG_TR[agg].toLocaleLowerCase("tr")}`;
-    const all = ent.map((e) => e[1]);
-    return {
-      title: title || `${head[b]} bazında ${lab}${fnote}`, header: [head[b], lab, "n"], rows: ent.map(([k, v, n]) => [k, fmtNum(v), String(n)]),
-      scalars: [...(c >= 0 ? [{ key: keyOf(head[c], OP_TR[agg === "std" ? "std" : agg] || agg), label: `${lab} (tüm kayıtlar)`, value: fmtNum(aggregate(nums(rows, c), agg)) }] : []), ...(ent[0] ? [{ key: keyOf(head[b], "grup_sayısı"), label: `${head[b]} grup sayısı`, value: String(ent.length) }] : [])],
-      chart: plan.chart === "none" ? undefined : { type: (plan.chart === "line" || plan.chart === "pie") ? plan.chart : "bar", title: title || `${head[b]} bazında ${lab}`, labels: ent.map((e) => e[0]), series: [{ name: lab, values: all }], xTitle: head[b], yTitle: lab },
-    };
-  }
   if (plan.op === "series") {
     const c = need(db, plan.col, "Değer"), b = plan.by ? need(db, plan.by, "Etiket") : -1;
     const pts = rows.map((r, i) => ({ l: b >= 0 ? (r[b] ?? "").trim() : String(i + 1), v: parseNum(r[c]) })).filter((p) => p.v !== null) as { l: string; v: number }[];
@@ -227,6 +225,64 @@ export function runPlan(db: DbTable, plan: StatPlan): StatResult {
     };
   }
   throw new Error("Bilinmeyen işlem: " + plan.op);
+}
+
+function filterNote(plan: StatPlan) { return plan.filter?.length ? ` (filtre: ${plan.filter.map((f) => `${f.col} ${f.op} ${f.value}`).join(", ")})` : ""; }
+
+/** Çoklu gruplama + çoklu değer sütunu: "her hekim için tetkik toplamı" gibi. */
+function runGroup(db: DbTable, plan: StatPlan): StatResult {
+  const rows = filteredRows(db, plan.filter), head = db.rows[0];
+  const bs = arr(plan.by).map((n) => need(db, n, "Gruplama"));
+  if (!bs.length) throw new Error("En az bir gruplama sütunu seçin.");
+  const cs = arr(plan.col).map((n) => need(db, n, "Değer"));
+  const aggs = cs.map((_, i) => (arr(plan.agg)[i] || arr(plan.agg)[arr(plan.agg).length - 1] || (isNumericCol(db, cs[i]) ? "sum" : "count")) as Agg);
+  const groups = new Map<string, string[][]>();
+  rows.forEach((r) => { const k = bs.map((b) => (r[b] ?? "").trim() || "(boş)").join(" / "); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); });
+  const labelOf = (i: number) => `${head[cs[i]]} (${AGG_TR[aggs[i]].toLocaleLowerCase("tr")})`;
+  let ent = [...groups].map(([k, rs]) => ({ k, n: rs.length, v: cs.length ? cs.map((c, i) => colAgg(rs, c, aggs[i])) : [rs.length] }));
+  const so = plan.sort || (plan.op === "top" ? "desc" : "none");
+  if (so === "desc") ent.sort((a, b) => (b.v[0] || 0) - (a.v[0] || 0)); else if (so === "asc") ent.sort((a, b) => (a.v[0] || 0) - (b.v[0] || 0));
+  if (plan.top) ent = ent.slice(0, plan.top);
+  const vlabels = cs.length ? cs.map((_, i) => labelOf(i)) : ["Adet"];
+  const byName = bs.map((b) => head[b]).join(" / ");
+  const addTotal = !cs.length || aggs.every((g) => g === "sum" || g === "count");
+  const body = ent.map((e) => [e.k, ...e.v.map((v) => fmtNum(v)), String(e.n)]);
+  if (addTotal && ent.length > 1) body.push(["Toplam", ...vlabels.map((_, i) => fmtNum(sum(ent.map((e) => e.v[i] || 0)))), String(sum(ent.map((e) => e.n)))]);
+  const scalars: StatScalar[] = cs.map((c, i) => ({ key: keyOf(head[c], AGG_KEY[aggs[i]]), label: `${head[c]} ${AGG_TR[aggs[i]].toLocaleLowerCase("tr")} (tüm kayıtlar)`, value: fmtNum(colAgg(rows, c, aggs[i])) }));
+  scalars.push({ key: keyOf(byName, "grup_sayısı"), label: `${byName} grup sayısı`, value: String(groups.size) });
+  if (ent.length <= 40) ent.forEach((e) => vlabels.forEach((vl, i) => scalars.push({ key: "@@" + slug(e.k) + "_" + slug(cs.length ? head[cs[i]] : "adet") + "_" + (cs.length ? AGG_KEY[aggs[i]] : "adet"), label: `${e.k} — ${vl}`, value: fmtNum(e.v[i]), off: true })));
+  const ct = plan.chart;
+  const title = plan.title || `${byName} bazında ${vlabels.join(", ")}${filterNote(plan)}`;
+  return {
+    title, header: [byName, ...vlabels, "n"], rows: body, scalars,
+    chart: ct === "none" ? undefined : { type: ct === "line" ? "line" : ct === "pie" && vlabels.length === 1 ? "pie" : "bar", title: plan.title || `${byName} bazında ${vlabels.join(", ")}`, labels: ent.map((e) => e.k), series: vlabels.map((n, i) => ({ name: n, values: ent.map((e) => e.v[i]) })), xTitle: byName, yTitle: vlabels.length === 1 ? vlabels[0] : undefined },
+  };
+}
+
+/** Çapraz tablo: satırlar = gruplama, sütunlar = "across" sütunundaki değerler. */
+function runPivot(db: DbTable, plan: StatPlan): StatResult {
+  const rows = filteredRows(db, plan.filter), head = db.rows[0];
+  const bs = arr(plan.by).map((n) => need(db, n, "Satır (gruplama)"));
+  if (!bs.length) throw new Error("Satır için en az bir gruplama sütunu seçin.");
+  const ac = need(db, plan.across, "Sütun (çapraz)");
+  const c = arr(plan.col)[0] ? need(db, arr(plan.col)[0], "Değer") : -1;
+  const g: Agg = (arr(plan.agg)[0] || (c < 0 ? "count" : isNumericCol(db, c) ? "sum" : "count")) as Agg;
+  const rk = (r: string[]) => bs.map((b) => (r[b] ?? "").trim() || "(boş)").join(" / ");
+  const rkeys: string[] = [], ckeys: string[] = [];
+  rows.forEach((r) => { const a = rk(r), b = (r[ac] ?? "").trim() || "(boş)"; if (!rkeys.includes(a)) rkeys.push(a); if (!ckeys.includes(b)) ckeys.push(b); });
+  const cell = (a: string, b: string) => { const rs = rows.filter((r) => rk(r) === a && ((r[ac] ?? "").trim() || "(boş)") === b); return c < 0 ? rs.length : colAgg(rs, c, g); };
+  const mat = rkeys.map((a) => ckeys.map((b) => cell(a, b)));
+  const tot = g === "sum" || g === "count" || c < 0;
+  const byName = bs.map((b) => head[b]).join(" / ");
+  const vlab = c < 0 ? "Adet" : `${head[c]} ${AGG_TR[g].toLocaleLowerCase("tr")}`;
+  const body = rkeys.map((a, i) => [a, ...mat[i].map((v) => fmtNum(v)), ...(tot ? [fmtNum(sum(mat[i]))] : [])]);
+  if (tot && rkeys.length > 1) body.push(["Toplam", ...ckeys.map((_, j) => fmtNum(sum(mat.map((r) => r[j])))), fmtNum(sum(mat.map((r) => sum(r))))]);
+  const sc = ckeys.map((_, j) => j).sort((x, y) => sum(mat.map((r) => r[y])) - sum(mat.map((r) => r[x]))).slice(0, 10);
+  return {
+    title: plan.title || `${byName} × ${head[ac]} (${vlab})${filterNote(plan)}`, header: [`${byName} \\ ${head[ac]}`, ...ckeys, ...(tot ? ["Toplam"] : [])], rows: body,
+    scalars: tot ? [{ key: "@@" + slug(vlab) + "_genel_toplam", label: `Genel toplam (${vlab})`, value: fmtNum(sum(mat.map((r) => sum(r)))) }] : [],
+    chart: plan.chart === "none" ? undefined : { type: plan.chart === "line" ? "line" : "bar", title: plan.title || `${byName} × ${head[ac]}`, labels: rkeys, series: sc.map((j) => ({ name: cut(ckeys[j], 14), values: mat.map((r) => r[j]) })), xTitle: byName, yTitle: vlab },
+  };
 }
 
 // ---------- grafik (SVG) ----------
@@ -336,11 +392,11 @@ Kayıt sayısı: ${db.rows.length - 1}
 ${sample}
 
 Şema (yalnızca JSON döndür, açıklama yazma; birden fazla istek varsa dizi döndür):
-{"op":"summary|count|sum|mean|median|mode|min|max|std|var|range|freq|group|corr|hist|series|top",
- "col":"değer sütunu","by":"gruplama/etiket sütunu","agg":"sum|mean|count|median|min|max|std","x":"corr için X","y":"corr için Y",
+{"op":"summary|count|sum|mean|median|mode|min|max|std|var|range|freq|group|pivot|corr|hist|series|top",
+ "col":"değer sütunu (group/pivot için birden fazlaysa dizi)","by":"gruplama/etiket sütunu (group/pivot için birden fazlaysa dizi)","across":"pivot için sütun ekseni","agg":"sum|mean|count|median|min|max|std|distinct (col dizisiyse aynı sırada dizi)","x":"corr için X","y":"corr için Y",
  "chart":"bar|line|pie|hist|scatter|none","title":"kısa başlık","bins":sayı,"top":sayı,"sort":"asc|desc|none",
  "filter":[{"col":"sütun","op":"=|!=|>|<|>=|<=|contains","value":"değer"}]}
-Kurallar: sütun adlarını yukarıdaki listeden aynen kullan. "frekans/dağılım/kaç tane" → freq. "X'e göre Y'nin toplamı/ortalaması" → group (by=X, col=Y, agg). "X'in Y'ye göre grafiği / ilişki / korelasyon" → corr (x=X, y=Y). "özet/istatistikler" → summary. "ilk N" → top.
+Kurallar: sütun adlarını yukarıdaki listeden aynen kullan. "frekans/dağılım/kaç tane" → freq. "X'e göre Y'nin toplamı/ortalaması" → group (by=X, col=Y, agg). "X'in Y'ye göre grafiği / ilişki / korelasyon" → corr (x=X, y=Y). "özet/istatistikler" → summary. "ilk N" → top. "her X için A ve B toplamı" → group (by=[X], col=[A,B], agg=["sum","sum"]). "X ile Y çapraz tablo / X'e göre Y türlerinin sayısı" → pivot (by=[X], across=Y). Metin sütunu sayılacaksa agg=count veya distinct.
 Komut: ${cmd}`;
 }
 

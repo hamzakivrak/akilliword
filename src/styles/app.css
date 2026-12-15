@@ -385,3 +385,10 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-statres { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 4px; }
 .aw-chartprev { max-width: 560px; border: 1px solid var(--border); border-radius: 6px; margin: 6px 0; background: #fff; }
 .aw-fld { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+
+.aw-colpick { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.aw-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 120px; overflow: auto; padding: 2px; border: 1px solid var(--border); border-radius: 6px; }
+.aw-chips label { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; cursor: pointer; background: var(--panel); }
+.aw-chips label.on { background: var(--accent-soft); border-color: var(--accent); }
+.aw-chips label input[type=checkbox] { margin: 0; }
+.aw-chips label select { font-size: 11px; border: 0; background: transparent; }

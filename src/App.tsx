@@ -312,6 +312,7 @@ export default function App() {
         const t = newTab(cfg, {
           title: d.title, doc: d.doc, format: d.format === "doc" || d.format === "pdf" ? "docx" : (d.format as any), comments: d.comments, imported: d.imported,
           ...(d.page ? { page: d.page } : {}), ...(d.baseFont ? { baseFont: d.baseFont } : {}), ...(d.baseSize ? { baseSize: d.baseSize } : {}),
+          ...(d.aw?.vars?.length ? { vars: d.aw.vars } : {}), ...(d.aw?.db ? { db: { ...d.aw.db, scope: "doc", dirty: false } } : {}),
         });
         if (f.handle || f.path) handles.current[t.id] = { handle: f.handle, path: f.path };
         addTab(t);
@@ -378,7 +379,7 @@ export default function App() {
         const mime = SAVE_TYPES.find((s) => s.ext === fmt)?.mime || "application/octet-stream";
         let bytes: Uint8Array;
         if (fmt === "docx") {
-          bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author, toc: ([0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) as any)?.storage?.toc?.entries });
+          bytes = await docxBytes({ title: stripExt(t.title), doc, page: t.page, comments: t.comments, rules: t.rules, baseFont: t.baseFont, baseSize: t.baseSize, author: cfg.author, toc: ([0, 1].map((p) => (paneTab.current[p] === t.id ? editors[p] : null)).find(Boolean) as any)?.storage?.toc?.entries }, { v: 1, vars: (t.vars || []).filter((v) => v.scope !== "global"), db: t.db || dbGlobal ? (() => { const d = t.db || dbGlobal!; return { ...d, scope: "doc", dirty: false, file: undefined }; })() : undefined });
         } else if (fmt === "html") {
           bytes = textBytes(htmlDocument(stripExt(t.title), e ? e.getHTML() : "", t.page, t.baseFont, t.baseSize));
         } else if (fmt === "md") bytes = textBytes(jsonToMarkdown(doc));
@@ -690,7 +691,7 @@ export default function App() {
           <button title="Kılavuz" onClick={() => act("manual")}>?</button>
         </div>
       </div>
-      <input ref={dbFileRef} type="file" accept=".xlsx,.csv,.tsv,.txt,.json" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) void dbLoadFile(f); ev.target.value = ""; }} />
+      <input ref={dbFileRef} type="file" accept=".xlsx,.csv,.tsv,.txt,.json,.hk" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) void dbLoadFile(f); ev.target.value = ""; }} />
       <Ribbon x={ctx} collapsed={collapsed} setCollapsed={setCollapsed} />
       <div className="aw-work">
         <div className={"aw-panes " + (split === "none" ? "" : "split " + split)}>{paneEls}</div>

@@ -15,11 +15,11 @@ export async function readDbFile(file: File, scope: "global" | "doc"): Promise<D
   const lower = file.name.toLowerCase();
   const base = file.name;
   let txt: string | null = null;
-  if (lower.endsWith(".json") || lower.endsWith(".txt")) {
+  if (lower.endsWith(".json") || lower.endsWith(".txt") || lower.endsWith(".hk")) {
     txt = await file.text();
     const t = txt.trim();
     if (t.startsWith("{") || t.startsWith("[")) {
-      try { return fromJson(JSON.parse(t), base, scope); } catch (e: any) { if (lower.endsWith(".json")) throw new Error("JSON okunamadı: " + (e?.message || e)); }
+      try { return fromJson(JSON.parse(t), base, scope); } catch (e: any) { if (lower.endsWith(".json") || lower.endsWith(".hk")) throw new Error("JSON okunamadı: " + (e?.message || e)); }
     }
     // düz metin: "anahtar = değer" satırları → tek kayıtlı veritabanı; aksi halde ayraçlı tablo
     const lines = t.split(/\r?\n/).filter((l) => l.trim());
@@ -37,7 +37,31 @@ export async function readDbFile(file: File, scope: "global" | "doc"): Promise<D
   return makeDb(base, rows, scope);
 }
 
+const stripHtml = (h: string) =>
+  String(h ?? "").replace(/<br\s*\/?>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[\u200b-\u200f\ufeff]/g, "").replace(/\s+/g, " ").trim();
+
+/** HitosHK proje dosyası (.hk): tableData = satırlar × HTML hücreler. Başlıklar dosyada yoksa "Sütun N" verilir. */
+function fromHitos(j: any, name: string, scope: "global" | "doc"): DbTable {
+  const raw: string[][] = (j.tableData as any[]).map((r) => (Array.isArray(r) ? r : []).map((c) => String(c ?? "")));
+  const first: string[] = [], firstName: string[] = [];
+  const body = raw.map((r) => {
+    const m = (r[0] || "").match(/^\s*<strong>([\s\S]*?)<\/strong>([\s\S]*)$/i);
+    first.push(m ? stripHtml(m[1]) : stripHtml(r[0] || ""));
+    firstName.push(m ? stripHtml(m[2]) : "");
+    return r.slice(1).map(stripHtml);
+  });
+  const w = Math.max(...body.map((r) => r.length), 0);
+  const keep: number[] = [];
+  for (let c = 0; c < w; c++) if (body.some((r) => (r[c] ?? "") !== "" )) keep.push(c);
+  const head = ["Sıra", ...(firstName.some(Boolean) ? ["Kısa ad"] : []), ...keep.map((c) => "Sütun " + (c + 2))];
+  const rows = body.map((r, i) => [first[i], ...(firstName.some(Boolean) ? [firstName[i]] : []), ...keep.map((c) => r[c] ?? "")]);
+  return makeDb(name.replace(/\.hk$/i, "") || name, [head, ...rows], scope);
+}
+
 function fromJson(j: any, name: string, scope: "global" | "doc"): DbTable {
+  if (j && !Array.isArray(j) && Array.isArray(j.tableData) && Array.isArray(j.tableData[0])) return fromHitos(j, name, scope);
   if (j && !Array.isArray(j) && j.aw === "db" && Array.isArray(j.columns)) {
     const cols: string[] = j.columns;
     const recs: any[] = Array.isArray(j.records) ? j.records : [];

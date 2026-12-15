@@ -1,4 +1,5 @@
 import { Packer } from "docx";
+import JSZip from "jszip";
 import { marked } from "marked";
 import type { JNode, OpenedFile, PageSettings, ReviewComment } from "../types";
 import { buildDocx, ExportInput, Raster } from "./docxExport";
@@ -114,6 +115,7 @@ export interface OpenedDoc {
   comments: ReviewComment[];
   warnings: string[];
   imported: boolean;
+  aw?: AwData | null;
 }
 
 function decodeText(data: ArrayBuffer): string {
@@ -151,7 +153,7 @@ export async function openedToDoc(file: OpenedFile): Promise<OpenedDoc> {
     };
     rewrite(imp.doc);
     delete (imp.doc as any).__comments;
-    return { title, format, doc: imp.doc, page: imp.page, baseFont: imp.baseFont, baseSize: imp.baseSize, comments, warnings: imp.warnings, imported: true };
+    return { title, format, doc: imp.doc, page: imp.page, baseFont: imp.baseFont, baseSize: imp.baseSize, comments, warnings: imp.warnings, imported: true, aw: await readAwData(file.data) };
   }
 
   if (format === "txt") {
@@ -256,10 +258,44 @@ export async function rasterizeShape(a: ShapeAttrs, text: string): Promise<Raste
   }
 }
 
-export async function docxBytes(input: ExportInput): Promise<Uint8Array> {
+/** Belgeyle birlikte saklanan AkıllıWord verisi (belge değişkenleri + o belgedeki veritabanı anlık görüntüsü). */
+export interface AwData { v: 1; vars?: any[]; db?: any }
+const AW_PART = "docProps/akilliword.json";
+const AW_REL = "http://akilliword.app/relationships/data";
+
+export async function embedAwData(bytes: Uint8Array, data: AwData): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(bytes);
+  zip.file(AW_PART, JSON.stringify(data));
+  const ct = zip.file("[Content_Types].xml");
+  if (ct) {
+    let x = await ct.async("string");
+    if (!x.includes('PartName="/' + AW_PART + '"')) x = x.replace("</Types>", `<Override PartName="/${AW_PART}" ContentType="application/json"/></Types>`);
+    zip.file("[Content_Types].xml", x);
+  }
+  const rl = zip.file("_rels/.rels");
+  if (rl) {
+    let x = await rl.async("string");
+    if (!x.includes(AW_REL)) x = x.replace("</Relationships>", `<Relationship Id="rIdAw1" Type="${AW_REL}" Target="${AW_PART}"/></Relationships>`);
+    zip.file("_rels/.rels", x);
+  }
+  return await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+}
+
+export async function readAwData(data: ArrayBuffer | Uint8Array): Promise<AwData | null> {
+  try {
+    const zip = await JSZip.loadAsync(data);
+    const f = zip.file(AW_PART);
+    if (!f) return null;
+    const j = JSON.parse(await f.async("string"));
+    return j && j.v === 1 ? j : null;
+  } catch { return null; }
+}
+
+export async function docxBytes(input: ExportInput, aw?: AwData | null): Promise<Uint8Array> {
   const doc = await buildDocx(input, { rasterizeShape });
   const blob = await Packer.toBlob(doc);
-  return new Uint8Array(await blob.arrayBuffer());
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return aw && (aw.db || aw.vars?.length) ? embedAwData(bytes, aw) : bytes;
 }
 
 export function htmlDocument(title: string, bodyHtml: string, page: PageSettings, font: string, size: number): string {
