@@ -200,6 +200,7 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
     case "db-load": return <B key={id} t="Veritabanı yükle: xlsx, csv, txt veya json (ilk satır = değişken adları, her satır = bir kayıt)" onClick={() => x.dbPick()}>📂 Yükle</B>;
     case "db-edit": return <B key={id} t="Veritabanı ayrıntıları: tabloyu görüntüle ve düzenle" dis={!x.db} onClick={() => x.dlg("dbEdit")}>🗃 Ayrıntılar</B>;
     case "db-save": return <span key={id} className="aw-row" style={{ gap: 2 }}><B t="Veritabanını JSON olarak kaydet" dis={!x.db} onClick={() => x.dbSave("json")}>💾 JSON</B><B t="Veritabanını CSV (Excel) olarak kaydet" dis={!x.db} onClick={() => x.dbSave("csv")}>CSV</B></span>;
+    case "db-stats": return <B key={id} t="Analiz: ortalama, toplam, frekans, korelasyon… grafik ve değişken üret (komutla veya elle)" dis={!x.db || !has} onClick={() => x.dlg("dbStats")}>📈 Analiz</B>;
     case "db-nav": return <DbNav key={id} x={x} />;
     case "variables": return <B key={id} t="Kişisel değişkenler (@@anahtar)" dis={!has} onClick={() => x.dlg("variables")}>@@ Değişken</B>;
     case "variable-assign": return <B key={id} t="Seçimi değişken olarak kaydet" dis={!has} onClick={() => x.dlg("variables", { fromSelection: true })}>@@+</B>;

@@ -18,7 +18,7 @@ export const AI_TASKS: { id: AiTask; label: string }[] = [
 
 const SYSTEM =
   "Sen profesyonel bir Türkçe yazı asistanısın. Yalnızca istenen sonuç metnini ver; açıklama, giriş cümlesi, tırnak veya markdown işareti ekleme. " +
-  "Aksi istenmedikçe metnin diliyle yaz, paragraf yapısını (boş satırla ayrılmış paragraflar) koru, olgusal bilgileri değiştirme veya uydurma.";
+  "Tablo istenirse yalnızca Markdown boru (|) tablosu yaz (başlık satırı + |---| ayırıcı satırı); uygulama bunu gerçek tabloya çevirir. Aksi istenmedikçe metnin diliyle yaz, paragraf yapısını (boş satırla ayrılmış paragraflar) koru, olgusal bilgileri değiştirme veya uydurma.";
 
 export function buildPrompt(task: AiTask, text: string, instruction?: string, context?: string): string {
   const t = text.trim();

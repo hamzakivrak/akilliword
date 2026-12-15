@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Ctx } from "./ctx";
-import type { CondRule, DbTable, PageSettings, Region, SmartVariable } from "../types";
+import type { ApiKeyEntry, CondRule, DbTable, PageSettings, Region, SmartVariable } from "../types";
 import { Field, Modal, NumberIn, Seg, ColorGrid, Dropdown } from "./ui";
 import { PAGE_SIZES, pageDims, uid } from "../lib/units";
 import { loadImageFile } from "../lib/imageUtil";
@@ -13,6 +13,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { buildExtensions } from "../editor/extensions";
 import { legacyToBlocks } from "../editor/regionHtml";
 import { cmToPx } from "../lib/units";
+import StatsDlg from "./StatsDlg";
 import { headerToKey, readTableFile } from "../lib/tableImport";
 
 export interface DlgProps {
@@ -24,6 +25,8 @@ export interface DlgProps {
   setVars: (v: SmartVariable[]) => void;
   db?: DbTable | null;
   setDb?: (d: DbTable | null) => void;
+  keys?: ApiKeyEntry[];
+  setKeys?: (k: ApiKeyEntry[]) => void;
 }
 
 const Foot = ({ close, ok, okLabel = "Tamam" }: { close: () => void; ok?: () => void; okLabel?: string }) => (
@@ -679,7 +682,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, dbEdit: DbDlg, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, dbEdit: DbDlg, dbStats: StatsDlg, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;

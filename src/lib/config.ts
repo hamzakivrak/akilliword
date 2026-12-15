@@ -162,6 +162,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       groups: [
         { label: "Veritabanı", items: ["db-load", "db-edit", "db-save"] },
         { label: "Kayıt", items: ["db-nav"] },
+        { label: "Analiz", items: ["db-stats"] },
         { label: "Değişkenler", items: ["variables", "var-highlight"] },
       ],
     },
@@ -197,7 +198,15 @@ export function mergeConfig(base: FullConfig, patch: Partial<FullConfig> | null 
   // şerit: kodla gelen yeni sekmeler (ör. Veritabanı) eski kayıtlı yapılandırmada da görünsün
   if (Array.isArray((patch as any).ribbon) && (patch as any).ribbon.length) {
     const have = new Set((patch as any).ribbon.map((t: any) => t.id));
-    (out as any).ribbon = [...(patch as any).ribbon, ...(base as any).ribbon.filter((t: any) => !have.has(t.id))];
+    (out as any).ribbon = [
+      ...(patch as any).ribbon.map((t: any) => {
+        const b = (base as any).ribbon.find((y: any) => y.id === t.id);
+        if (!b || !Array.isArray(t.groups) || t.id !== "db") return t;
+        const gl = new Set(t.groups.map((g: any) => g.label));
+        return { ...t, groups: [...t.groups, ...b.groups.filter((g: any) => !gl.has(g.label))] };
+      }),
+      ...(base as any).ribbon.filter((t: any) => !have.has(t.id)),
+    ];
   }
   for (const k of ["fonts", "sizes", "letterheads", "ribbon", "contextMenu", "floatingBar"] as const) {
     if (!Array.isArray((patch as any)[k]) || !(patch as any)[k].length) (out as any)[k] = (base as any)[k];

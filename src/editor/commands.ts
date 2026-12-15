@@ -1,3 +1,4 @@
+import { parseTextTable, tableJson } from "../lib/tableJson";
 import type { TextStylePreset } from "../types";
 import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells, setTablePosition } from "./tables";
 
@@ -151,10 +152,15 @@ export function insertAiText(e: Ed, text: string, mode: "replace" | "after") {
       return;
     }
   }
-  const content = paras.map((p) => ({
-    type: "paragraph",
-    content: p.split("\n").flatMap((ln, i) => (i ? [{ type: "hardBreak" }, ...(ln ? [{ type: "text", text: ln }] : [])] : ln ? [{ type: "text", text: ln }] : [])),
-  }));
+  const content: any[] = paras.map((p) => {
+    const tb = parseTextTable(p.split("\n"));
+    if (tb) return tableJson(tb);
+    return {
+      type: "paragraph",
+      content: p.split("\n").flatMap((ln, i) => (i ? [{ type: "hardBreak" }, ...(ln ? [{ type: "text", text: ln }] : [])] : ln ? [{ type: "text", text: ln }] : [])),
+    };
+  });
+  if (content.some((c) => c.type === "table") && mode === "replace") { e.chain().focus().insertContentAt({ from, to }, content).run(); return; }
   if (mode === "replace") e.chain().focus().insertContentAt({ from, to }, content).run();
   else e.chain().focus().insertContentAt($to.after($to.depth > 0 ? 1 : 0) || to, content).run();
 }

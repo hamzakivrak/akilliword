@@ -734,7 +734,7 @@ export default function App() {
       {dlg && dlg.name === "manual" && <Manual close={dlgClose} />}
       {dlg && dlg.name === "comment" && ed && tab && <CommentDlg x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} close={dlgClose} />}
       {dlg && dlg.name === "about" && <Modal title="AkıllıWord hakkında" size="narrow" onClose={dlgClose}><div className="aw-note">Sürüm {VERSION}. Gerçek .docx okuyup yazan, sayfa düzenli, yapılandırma dosyasıyla özelleştirilebilir kelime işlemci.</div></Modal>}
-      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={effVars} setVars={setAllVars} db={effDb} setDb={setDb} />}
+      {dlg && !["settings", "manual", "comment", "about"].includes(dlg.name) && tab && <Dialogs x={ctx} name={dlg.name} props={dlg.props} close={dlgClose} vars={effVars} setVars={setAllVars} db={effDb} setDb={setDb} keys={keys} setKeys={setKeys} />}
 
       {confirm && (
         <Modal title="Kaydedilmemiş değişiklikler" size="narrow" onClose={() => setConfirm(null)} footer={
