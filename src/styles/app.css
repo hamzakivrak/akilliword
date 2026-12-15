@@ -431,3 +431,10 @@ body.aw-painting .ProseMirror { cursor: copy; }
 .aw-bprev .bx.horizontal { border-top: 1.5px solid #333; border-bottom: 1.5px solid #333; }
 .aw-bprev .bx.vertical { border-left: 1.5px solid #333; border-right: 1.5px solid #333; }
 .aw-bprev .bx.none { border: 1px dashed #bbb; background: none; }
+
+.aw-picker { border: 1px solid var(--border); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.aw-pickhead { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.aw-pickhead .cnt { opacity: .65; font-size: 12px; }
+.aw-pickhead .acts { margin-left: auto; display: flex; gap: 4px; }
+.aw-pickhead .acts button { border: 1px solid var(--border); background: var(--panel); border-radius: 10px; padding: 1px 8px; font-size: 11px; cursor: pointer; color: inherit; }
+.aw-picker .aw-chips { border: 0; max-height: 150px; }

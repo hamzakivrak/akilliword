@@ -80,7 +80,7 @@ function aggregate(a: number[], g: Agg): number {
   }
 }
 
-export interface Filter { col: string; op: "=" | "!=" | ">" | "<" | ">=" | "<=" | "contains"; value: string }
+export interface Filter { col: string; op: "=" | "!=" | ">" | "<" | ">=" | "<=" | "contains" | "notcontains" | "startswith" | "endswith" | "empty" | "notempty"; value: string }
 export type StatOp = "pivot" | "summary" | "count" | "sum" | "mean" | "median" | "mode" | "min" | "max" | "std" | "var" | "range" | "freq" | "group" | "corr" | "hist" | "series" | "top" | "percent";
 export interface StatPlan {
   op: StatOp; col?: string | string[]; by?: string | string[]; agg?: Agg | Agg[]; across?: string; x?: string; y?: string;
@@ -108,6 +108,11 @@ function filteredRows(db: DbTable, fl?: Filter[]): string[][] {
         case ">": return bothNum && cn! > vn!; case "<": return bothNum && cn! < vn!;
         case ">=": return bothNum && cn! >= vn!; case "<=": return bothNum && cn! <= vn!;
         case "contains": return cell.toLocaleLowerCase("tr").includes(v.toLocaleLowerCase("tr"));
+        case "notcontains": return !cell.toLocaleLowerCase("tr").includes(v.toLocaleLowerCase("tr"));
+        case "startswith": return cell.toLocaleLowerCase("tr").startsWith(v.toLocaleLowerCase("tr"));
+        case "endswith": return cell.toLocaleLowerCase("tr").endsWith(v.toLocaleLowerCase("tr"));
+        case "empty": return cell === "";
+        case "notempty": return cell !== "";
       }
       return true;
     });
@@ -395,8 +400,8 @@ ${sample}
 {"op":"summary|count|sum|mean|median|mode|min|max|std|var|range|freq|group|pivot|corr|hist|series|top",
  "col":"değer sütunu (group/pivot için birden fazlaysa dizi)","by":"gruplama/etiket sütunu (group/pivot için birden fazlaysa dizi)","across":"pivot için sütun ekseni","agg":"sum|mean|count|median|min|max|std|distinct (col dizisiyse aynı sırada dizi)","x":"corr için X","y":"corr için Y",
  "chart":"bar|line|pie|hist|scatter|none","title":"kısa başlık","bins":sayı,"top":sayı,"sort":"asc|desc|none",
- "filter":[{"col":"sütun","op":"=|!=|>|<|>=|<=|contains","value":"değer"}]}
-Kurallar: sütun adlarını yukarıdaki listeden aynen kullan. "frekans/dağılım/kaç tane" → freq. "X'e göre Y'nin toplamı/ortalaması" → group (by=X, col=Y, agg). "X'in Y'ye göre grafiği / ilişki / korelasyon" → corr (x=X, y=Y). "özet/istatistikler" → summary. "ilk N" → top. "her X için A ve B toplamı" → group (by=[X], col=[A,B], agg=["sum","sum"]). "X ile Y çapraz tablo / X'e göre Y türlerinin sayısı" → pivot (by=[X], across=Y). Metin sütunu sayılacaksa agg=count veya distinct.
+ "filter":[{"col":"sütun","op":"=|!=|>|<|>=|<=|contains|notcontains|startswith|endswith|empty|notempty","value":"değer"}]}
+Filtre örnekleri: "maden olanlar" → {col,op:"=",value}; "içinde Ali geçmeyen" → notcontains; "boş olmayan" → notempty; birden çok koşul verilirse hepsi VE ile uygulanır. Kurallar: sütun adlarını yukarıdaki listeden aynen kullan. "frekans/dağılım/kaç tane" → freq. "X'e göre Y'nin toplamı/ortalaması" → group (by=X, col=Y, agg). "X'in Y'ye göre grafiği / ilişki / korelasyon" → corr (x=X, y=Y). "özet/istatistikler" → summary. "ilk N" → top. "her X için A ve B toplamı" → group (by=[X], col=[A,B], agg=["sum","sum"]). "X ile Y çapraz tablo / X'e göre Y türlerinin sayısı" → pivot (by=[X], across=Y). Metin sütunu sayılacaksa agg=count veya distinct.
 Komut: ${cmd}`;
 }
 

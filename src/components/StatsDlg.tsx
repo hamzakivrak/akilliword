@@ -12,6 +12,38 @@ const OPS: [string, string][] = [
   ["corr", "İki değişken ilişkisi (korelasyon + dağılım grafiği)"], ["hist", "Histogram"], ["series", "Kayıt sırasına göre değişim"],
 ];
 
+const FOPS: [string, string][] = [["=", "eşittir"], ["!=", "eşit değildir"], ["contains", "içerir"], ["notcontains", "içermez"], ["startswith", "ile başlar"], ["endswith", "ile biter"], [">", "büyüktür"], [">=", "büyük eşit"], ["<", "küçüktür"], ["<=", "küçük eşit"], ["empty", "boştur"], ["notempty", "boş değildir"]];
+
+/** Çoklu sütun seçici: arama, tümünü seç/temizle, sayısal olanları seç. */
+function ChipPicker({ title, hint, items, sel, onChange, numeric, single, extra }: { title: string; hint?: string; items: string[]; sel: string[]; onChange: (v: string[]) => void; numeric?: string[]; single?: boolean; extra?: (h: string) => React.ReactNode }) {
+  const [q, setQ] = useState("");
+  const shown = items.filter((h) => !q.trim() || h.toLocaleLowerCase("tr").includes(q.trim().toLocaleLowerCase("tr")));
+  const toggle = (h: string) => onChange(single ? (sel.includes(h) ? [] : [h]) : sel.includes(h) ? sel.filter((x) => x !== h) : [...sel, h]);
+  return (
+    <div className="aw-picker">
+      <div className="aw-pickhead">
+        <b>{title}</b> <span className="cnt">{sel.length ? `${sel.length} seçili` : "seçilmedi"}</span>
+        {!single && <span className="acts">
+          <button type="button" onClick={() => onChange(Array.from(new Set([...sel, ...shown])))}>Tümü</button>
+          {numeric && numeric.length > 0 && <button type="button" onClick={() => onChange(numeric)}>Sayısallar</button>}
+          <button type="button" onClick={() => onChange([])}>Temizle</button>
+        </span>}
+      </div>
+      {hint && <div className="aw-note" style={{ margin: 0 }}>{hint}</div>}
+      {items.length > 8 && <input className="aw-in" style={{ height: 24 }} placeholder="Sütun ara…" value={q} onChange={(e) => setQ(e.target.value)} />}
+      <div className="aw-chips">
+        {shown.map((h) => (
+          <label key={h} className={sel.includes(h) ? "on" : ""}>
+            <input type={single ? "radio" : "checkbox"} checked={sel.includes(h)} onChange={() => toggle(h)} />{h}
+            {sel.includes(h) && extra?.(h)}
+          </label>
+        ))}
+        {!shown.length && <span className="aw-note">Eşleşen sütun yok</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: DlgProps) {
   const db = x.db;
   const [cmd, setCmd] = useState("");
@@ -19,7 +51,8 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
   const [err, setErr] = useState("");
   const [results, setResults] = useState<StatResult[]>([]);
   const [pick, setPick] = useState<Record<string, boolean>>({});
-  const [f, setF] = useState<{ op: string; chart: string; x: string; y: string; top: string; across: string; fcol: string; fop: string; fval: string; sort: string }>({ op: "group", chart: "", x: "", y: "", top: "", across: "", fcol: "", fop: "=", fval: "", sort: "" });
+  const [f, setF] = useState<{ op: string; chart: string; x: string; y: string; top: string; across: string; sort: string }>({ op: "group", chart: "", x: "", y: "", top: "", across: "", sort: "" });
+  const [flts, setFlts] = useState<{ col: string; op: string; val: string }[]>([]);
   const [bys, setBys] = useState<string[]>([]);
   const [cols, setCols] = useState<string[]>([]);
   const [aggs, setAggs] = useState<Record<string, Agg>>({});
@@ -40,7 +73,8 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
   const runManual = () => {
     setErr("");
     try {
-      const flt = f.fcol && f.fval ? { filter: [{ col: f.fcol, op: f.fop as any, value: f.fval }] } : {};
+      const ok = flts.filter((x) => x.col && (["empty", "notempty"].includes(x.op) || x.val !== ""));
+      const flt = ok.length ? { filter: ok.map((x) => ({ col: x.col, op: x.op as any, value: x.val })) } : {};
       const base: Partial<StatPlan> = { chart: (f.chart || undefined) as any, top: Number(f.top) || undefined, sort: (f.sort || undefined) as any, ...flt };
       const ag = (c: string): Agg => aggs[c] || (numCols.includes(c) ? "sum" : "count");
       let plans: StatPlan[] = [];
@@ -114,33 +148,32 @@ export default function StatsDlg({ x, close, vars, setVars, keys, setKeys }: Dlg
         <div className="aw-row" style={{ flexWrap: "wrap" }}>{sel("x", "X değişkeni", numCols.length ? numCols : head)}{sel("y", "Y değişkeni", numCols.length ? numCols : head)}</div>
       ) : (
         <div className="aw-colpick">
-          {!["freq", "hist", "summary", "mean", "sum", "count", "median", "mode", "min", "max", "std", "series"].includes(f.op) || f.op === "series" ? (
-            <div>
-              <div className="aw-h">{f.op === "series" ? "Etiket (X ekseni, tek sütun)" : "Neye göre (gruplama — birden fazla seçilebilir)"}</div>
-              <div className="aw-chips">{head.map((h) => <label key={h} className={bys.includes(h) ? "on" : ""}><input type="checkbox" checked={bys.includes(h)} onChange={() => tog(bys, setBys, h)} />{h}</label>)}</div>
-            </div>
-          ) : null}
-          <div>
-            <div className="aw-h">{f.op === "pivot" ? "Neyin değeri (isteğe bağlı; boşsa kayıt sayılır)" : ["summary", "mean", "sum", "median", "mode", "min", "max", "std", "hist", "freq", "count"].includes(f.op) ? "Hangi sütun(lar)" : "Neyin değeri (hesaplanacak sütunlar — birden fazla seçilebilir)"}</div>
-            <div className="aw-chips">
-              {head.map((h) => (
-                <label key={h} className={cols.includes(h) ? "on" : ""}>
-                  <input type="checkbox" checked={cols.includes(h)} onChange={() => tog(cols, setCols, h)} />{h}
-                  {cols.includes(h) && ["group", "top", "pivot"].includes(f.op) && (
-                    <select value={aggs[h] || (numCols.includes(h) ? "sum" : "count")} onClick={(e) => e.stopPropagation()} onChange={(e) => setAggs({ ...aggs, [h]: e.target.value as Agg })}>
-                      <option value="sum">topla</option><option value="mean">ortalama</option><option value="count">say</option><option value="distinct">benzersiz say</option><option value="median">medyan</option><option value="min">en küçük</option><option value="max">en büyük</option>
-                    </select>
-                  )}
-                </label>
-              ))}
-            </div>
-          </div>
+          {(!["freq", "hist", "summary", "mean", "sum", "count", "median", "mode", "min", "max", "std", "series"].includes(f.op) || f.op === "series") && (
+            <ChipPicker title={f.op === "series" ? "Etiket (X ekseni)" : "Neye göre (gruplama)"} hint={f.op === "series" ? "Tek sütun seçin." : "Her farklı değer için ayrı satır/grup oluşur; birden fazla sütun seçerseniz birleşik gruplar (ör. hekim / tetkik) olur."} items={head} sel={bys} onChange={setBys} single={f.op === "series"} />
+          )}
+          <ChipPicker
+            title={f.op === "pivot" ? "Neyin değeri (isteğe bağlı)" : ["group", "top"].includes(f.op) ? "Neyin değeri (hesaplanacak)" : "Hangi sütun(lar)"}
+            hint={f.op === "pivot" ? "Boş bırakırsanız kayıt sayısı alınır." : ["group", "top", "pivot"].includes(f.op) ? "Seçtiğiniz her sütunun yanında topla / ortalama / say gibi hesabı ayrı ayrı belirleyin." : undefined}
+            items={head} sel={cols} onChange={setCols} numeric={numCols}
+            extra={(h) => ["group", "top", "pivot"].includes(f.op) ? (
+              <select value={aggs[h] || (numCols.includes(h) ? "sum" : "count")} onClick={(e) => e.stopPropagation()} onChange={(e) => setAggs({ ...aggs, [h]: e.target.value as Agg })}>
+                <option value="sum">topla</option><option value="mean">ortalama</option><option value="count">say</option><option value="distinct">benzersiz say</option><option value="median">medyan</option><option value="min">en küçük</option><option value="max">en büyük</option>
+              </select>
+            ) : null}
+          />
         </div>
       )}
-      <div className="aw-row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
-        {sel("fcol", "Filtre sütunu", head, "— filtre yok —")}
-        <label className="aw-fld"><span>Koşul</span><select className="aw-in" value={f.fop} onChange={(e) => set("fop", e.target.value)}>{["=", "!=", ">", "<", ">=", "<=", "contains"].map((o) => <option key={o} value={o}>{o === "contains" ? "içerir" : o}</option>)}</select></label>
-        <label className="aw-fld"><span>Değer</span><input className="aw-in" value={f.fval} onChange={(e) => set("fval", e.target.value)} /></label>
+      <div className="aw-h">Filtre (isteğe bağlı — koşulların hepsi birlikte uygulanır)</div>
+      {flts.map((fl, i) => (
+        <div key={i} className="aw-row" style={{ flexWrap: "wrap", alignItems: "flex-end" }}>
+          <select className="aw-in" value={fl.col} onChange={(e) => setFlts(flts.map((x, j) => (j === i ? { ...x, col: e.target.value } : x)))}><option value="">— sütun —</option>{head.map((h) => <option key={h}>{h}</option>)}</select>
+          <select className="aw-in" value={fl.op} onChange={(e) => setFlts(flts.map((x, j) => (j === i ? { ...x, op: e.target.value } : x)))}>{FOPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          {!["empty", "notempty"].includes(fl.op) && <input className="aw-in" placeholder="değer" value={fl.val} onChange={(e) => setFlts(flts.map((x, j) => (j === i ? { ...x, val: e.target.value } : x)))} />}
+          <button className="aw-secondary" title="Filtreyi kaldır" onClick={() => setFlts(flts.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      <div className="aw-row">
+        <button className="aw-secondary" onClick={() => setFlts([...flts, { col: "", op: "contains", val: "" }])}>＋ Filtre ekle</button>
         <button className="aw-primary" onClick={runManual}>Hesapla</button>
       </div>
       {err && <div className="aw-note" style={{ color: "var(--danger)" }}>{err}</div>}
