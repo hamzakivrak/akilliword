@@ -6,6 +6,7 @@ import { ColorGrid, Dropdown, Ic, MenuItem, Sep } from "./ui";
 import { LIST_STYLES } from "../editor/basic";
 import { SHAPE_LIST, defaultShape, shapeInnerSvg } from "../lib/shapes";
 import ListGallery from "./ListGallery";
+import { copiedFormat, pasteFormat } from "../editor/commands";
 import { applyPreset, captureStyle, painter, startPainter, currentFont, currentSizePt, setFont, setSize, stepSize, withBlockRange, ch } from "../editor/commands";
 import { currentTable, insertTableRC } from "../editor/tables";
 import { SPECIAL_CHARS } from "../state";
@@ -111,6 +112,7 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
   switch (id) {
     case "undo": return <B key={id} t="Geri al (Ctrl+Z)" dis={!has} onClick={() => ch(e).undo().run()}>↶</B>;
     case "redo": return <B key={id} t="Yinele (Ctrl+Y)" dis={!has} onClick={() => ch(e).redo().run()}>↷</B>;
+    case "paste-format": return <B key={id} t="Biçim yapıştır (Ctrl+Alt+V): son kopyalanan metnin biçimini (yazı tipi, boyut, kalın/italik, renk, hizalama, liste…) seçili metne uygular; metin değişmez" dis={!has} onClick={() => x.toast(copiedFormat.fmt ? (pasteFormat(e) ? "Biçim yapıştırıldı" : "Biçim uygulanamadı") : "Önce biçimi alınacak metni seçip kopyalayın (Ctrl+C)")}>🎨 Biçim yapıştır</B>;
     case "paste-mode":
       return (
         <Dropdown key={id} title="Yapıştırma biçimi" button={<>📋 <small>{cfg.defaultPasteMode === "adapt" ? "Uyarla" : cfg.defaultPasteMode === "plain" ? "Düz" : "Kaynak"}</small></>} render={(close) => (

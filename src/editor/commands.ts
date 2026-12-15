@@ -252,3 +252,64 @@ export function applyPainter(e: Ed): boolean {
   document.body.classList.remove("aw-painting");
   return true;
 }
+
+// ---- Biçim yapıştır: kopyalanan metnin biçimini (içeriğini değil) başka metne uygular ----
+export interface CopiedFormat {
+  marks: { type: string; attrs: any }[];
+  block: { type: "paragraph" | "heading"; level?: number; attrs: Record<string, any> };
+  list?: { kind: "bullet" | "ordered"; style: string };
+}
+export const copiedFormat: { fmt: CopiedFormat | null } = { fmt: null };
+const SKIP_MARKS = new Set(["link", "comment", "insertion", "deletion"]);
+const BLOCK_ATTRS = ["textAlign", "lineHeight", "indent", "firstLine", "spaceBefore", "spaceAfter", "numStyle"];
+
+export function captureFormat(e: Ed): CopiedFormat | null {
+  const { state } = e;
+  const { from, to, empty, $from } = state.selection;
+  let marks: any[] = [];
+  if (empty) marks = $from.marks();
+  else state.doc.nodesBetween(from, to, (n: any) => { if (n.isText && !marks.length) { marks = [...n.marks]; return false; } return true; });
+  const par = $from.parent;
+  if (par.type.name !== "paragraph" && par.type.name !== "heading") return null;
+  const attrs: Record<string, any> = {};
+  for (const k of BLOCK_ATTRS) if (par.attrs[k] !== undefined && par.attrs[k] !== null) attrs[k] = par.attrs[k];
+  const fmt: CopiedFormat = {
+    marks: marks.filter((m) => !SKIP_MARKS.has(m.type.name)).map((m) => ({ type: m.type.name, attrs: { ...m.attrs } })),
+    block: { type: par.type.name as any, level: par.type.name === "heading" ? par.attrs.level : undefined, attrs },
+  };
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type.name === "orderedList" || n.type.name === "bulletList") { fmt.list = { kind: n.type.name === "orderedList" ? "ordered" : "bullet", style: n.attrs.listStyle || (n.type.name === "orderedList" ? "decimal" : "disc") }; break; }
+  }
+  return fmt;
+}
+
+export function pasteFormat(e: Ed): boolean {
+  const f = copiedFormat.fmt;
+  if (!f) return false;
+  const { state, view } = e;
+  let { from, to } = state.selection;
+  const $f = state.selection.$from;
+  if (from === to) { if (!$f.parent.isTextblock) return false; from = $f.start(); to = $f.end(); }
+  const tr = state.tr;
+  // karakter biçimi: önce mevcut biçim işaretlerini kaldır, sonra kopyalananları ekle
+  for (const name of Object.keys(state.schema.marks)) if (!SKIP_MARKS.has(name)) tr.removeMark(from, to, state.schema.marks[name]);
+  for (const m of f.marks) { const mt = state.schema.marks[m.type]; if (mt && to > from) tr.addMark(from, to, mt.create(m.attrs)); }
+  // paragraf biçimi
+  tr.doc.nodesBetween(from, to, (n: any, pos: number) => {
+    if (n.type.name === "paragraph" || n.type.name === "heading") {
+      const type = f.block.type === "heading" ? state.schema.nodes.heading : state.schema.nodes.paragraph;
+      const next: Record<string, any> = { ...n.attrs };
+      for (const k of BLOCK_ATTRS) if (k in (type.spec.attrs || {}) || k in n.attrs) next[k] = f.block.attrs[k] ?? null;
+      if (f.block.type === "heading") next.level = f.block.level || 1;
+      tr.setNodeMarkup(pos, type, next);
+      return false;
+    }
+    return true;
+  });
+  view.dispatch(tr);
+  // liste biçimi
+  if (f.list) e.chain().focus().setListStyle(f.list.style, f.list.kind).run();
+  else if (e.isActive("listItem")) e.chain().focus().liftListItem("listItem").run();
+  return true;
+}

@@ -204,12 +204,15 @@ ol[data-list-style="outline"] { list-style-type: decimal; }
 ol[data-list-style="outline"] ol { list-style-type: lower-alpha; }
 ol[data-list-style="outline"] ol ol { list-style-type: lower-roman; }
 ol[data-list-style="outline"] ol ol ol { list-style-type: decimal; }
-ol[data-list-style="legal"] { list-style: none; padding-left: 2.6em; counter-reset: aw-l; }
+/* çok düzeyli (1. 1.1 1.1.1): gerçek liste işareti (::marker) kullanılır; böylece işaret ilk satırın tabanıyla hizalı kalır */
+ol[data-list-style="legal"] { list-style-type: decimal; padding-left: 2.6em; counter-reset: aw-l; }
 ol[data-list-style="legal"][style*="--aw-start"] { counter-reset: aw-l calc(var(--aw-start) - 1); }
-ol[data-list-style="legal"] > li { counter-increment: aw-l; position: relative; }
-ol[data-list-style="legal"] > li::before { content: counters(aw-l, ".") "."; position: absolute; left: -2.6em; width: 2.3em; text-align: right; }
+ol[data-list-style="legal"] > li { counter-increment: aw-l; }
+ol[data-list-style="legal"] > li::marker { content: counters(aw-l, ".") ". "; }
 ol[data-list-style="legal"] ol { padding-left: 3em; }
-ol[data-list-style="legal"] ol > li::before { content: counters(aw-l, "."); left: -3em; width: 2.7em; }
+ol[data-list-style="legal"] ol > li::marker { content: counters(aw-l, ".") " "; }
+/* liste maddelerinde ilk satır girintisi anlamsızdır; işaretle metin arası açılmasın */
+.ProseMirror li > p { text-indent: 0 !important; }
 
 /* sayfalama parçaları */
 .aw-pb { display: block; width: 100%; margin: 0; padding: 0; border: 0; pointer-events: none; user-select: none; }
