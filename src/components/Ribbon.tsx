@@ -111,8 +111,8 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
     <B key={id} t={t} on={has && e.isActive(name)} dis={!has} onClick={() => ch(e)[cmd]().run()}>{label}</B>
   );
   switch (id) {
-    case "undo": return <B key={id} t="Geri al (Ctrl+Z)" dis={!has} onClick={() => ch(e).undo().run()}>↶</B>;
-    case "redo": return <B key={id} t="Yinele (Ctrl+Y)" dis={!has} onClick={() => ch(e).redo().run()}>↷</B>;
+    case "undo": return <B key={id} t="Geri al (Ctrl+Z)" dis={!has} onClick={() => (x.undo ? x.undo() : ch(e).undo().run())}>↶</B>;
+    case "redo": return <B key={id} t="Yinele (Ctrl+Y)" dis={!has} onClick={() => (x.redo ? x.redo() : ch(e).redo().run())}>↷</B>;
     case "paste-format": return <B key={id} t="Biçim yapıştır (Ctrl+Alt+V): son kopyalanan metnin biçimini (yazı tipi, boyut, kalın/italik, renk, hizalama, liste…) seçili metne uygular; metin değişmez" dis={!has} onClick={() => x.toast(copiedFormat.fmt ? (pasteFormat(e) ? "Biçim yapıştırıldı" : "Biçim uygulanamadı") : "Önce biçimi alınacak metni seçip kopyalayın (Ctrl+C)")}>🎨 Biçim yapıştır</B>;
     case "paste-mode":
       return (

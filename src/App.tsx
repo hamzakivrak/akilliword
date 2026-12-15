@@ -258,7 +258,34 @@ export default function App() {
   const updateTab = (patch: Partial<DocTab>) => tab && updateTabById(tab.id, patch, !("title" in patch) || Object.keys(patch).length > 1);
   const updatePage = (patch: Partial<PageSettings>) => tab && updateTabById(tab.id, { page: { ...tab.page, ...patch } }, true);
   const onDirty = useCallback((id: string) => setTabs((ts) => ts.map((t) => (t.id === id && t.rev === t.savedRev ? { ...t, rev: t.rev + 1 } : t))), []);
-  const onDoc = useCallback((id: string, json: any) => setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, doc: json } : t))), []);
+  const lastDocAt = useRef(0);
+  const regHist = useRef<Record<string, { past: { at: number; prev: any }[]; future: { prev: any }[] }>>({});
+  const REG_KEYS = ["header", "footer", "firstHeader", "differentFirstPage"];
+  const onDoc = useCallback((id: string, json: any) => { lastDocAt.current = Date.now(); setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, doc: json } : t))); }, []);
+  const pageWithHistory = (id: string, patch: Partial<PageSettings>) => {
+    const tt = tabById(id); if (!tt) return;
+    if (REG_KEYS.some((k) => k in patch)) {
+      const h = (regHist.current[id] ||= { past: [], future: [] });
+      const prev: any = {}; for (const k of REG_KEYS) if (k in patch) prev[k] = (tt.page as any)[k];
+      h.past.push({ at: Date.now(), prev }); if (h.past.length > 100) h.past.shift(); h.future = [];
+    }
+    updateTabById(id, { page: { ...tt.page, ...patch } }, true);
+  };
+  const undoAny = (redo = false) => {
+    if (!tab) return;
+    const h = regHist.current[tab.id];
+    const e: any = ed;
+    const swap = (prev: any) => { const cur: any = {}; for (const k of Object.keys(prev)) cur[k] = (tab.page as any)[k]; updateTabById(tab.id, { page: { ...tab.page, ...prev } }, true); return cur; };
+    if (!redo) {
+      const top = h?.past[h.past.length - 1];
+      if (top && (top.at > lastDocAt.current || !e?.can().undo())) { h.past.pop(); const cur = swap(top.prev); h.future.push({ prev: cur }); return; }
+      e?.chain().focus().undo().run();
+    } else {
+      const top = h?.future[h.future.length - 1];
+      if (top && !e?.can().redo()) { h.future.pop(); const cur = swap(top.prev); h.past.push({ at: Date.now(), prev: cur }); lastDocAt.current = 0; return; }
+      e?.chain().focus().redo().run();
+    }
+  };
 
   const addTab = (t: DocTab, replacePristine = true) => {
     setTabs((ts) => {
@@ -480,7 +507,7 @@ export default function App() {
   const ctx: Ctx = {
     cfg, setCfg, ed, tab, updateTab, updatePage, dlg: (name, props) => setDlg({ name, props }), toast, act, side, setSide, split, setSplit,
     dictating: !!dictStatus, userStyles, setUserStyles, tableMenu: (x, y) => setTblMenu({ x, y }),
-    db: effDb, applyDb, dbPick, dbSave: (f) => void dbSave(f),
+    undo: () => undoAny(false), redo: () => undoAny(true), db: effDb, applyDb, dbPick, dbSave: (f) => void dbSave(f),
   };
 
   // ---- biçim yapıştır: kopyalarken biçimi hatırla; Ctrl+Alt+V ile uygula ----
@@ -690,7 +717,7 @@ export default function App() {
         onListProps={() => setDlg({ name: "listProps" })}
         onRegion={(kind) => setDlg({ name: "regionEdit", props: { kind } })}
         onTableMenu={(x, y) => setTblMenu({ x, y })}
-        onPage={(id, patch) => { const tt = tabById(id); if (tt) updateTabById(id, { page: { ...tt.page, ...patch } }, true); }}
+        onPage={pageWithHistory}
         onCommentClick={() => setSide("review")}
         renderFloat={(e) => cfg.floatingBar.map((i) => <React.Fragment key={i}>{renderItem(i, { ...ctx, ed: e })}</React.Fragment>)}
       />

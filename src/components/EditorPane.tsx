@@ -12,6 +12,7 @@ import { currentTable } from "../editor/tables";
 import { regionOnPage } from "../lib/regionPages";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
+import { installTouch } from "../editor/touch";
 
 export interface PaneProps {
   tab: DocTab;
@@ -124,9 +125,21 @@ function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab;
   };
   // seçili paragrafın girinti işaretçileri (üstteki: ilk satır, alttaki: sol girinti)
   let par: any = null;
+  let cellOff = 0;
   try {
-    if (ed && !ed.isDestroyed && (ed.isActive("paragraph") || ed.isActive("heading")) && !ed.isActive("listItem") && !ed.isActive("tableCell") && !ed.isActive("tableHeader")) {
+    if (ed && !ed.isDestroyed && (ed.isActive("paragraph") || ed.isActive("heading")) && !ed.isActive("listItem")) {
       par = ed.isActive("heading") ? ed.getAttributes("heading") : ed.getAttributes("paragraph");
+      if (ed.isActive("tableCell") || ed.isActive("tableHeader")) {
+        // hücre içi paragraf: işaretçiler hücre metin başlangıcına göre kaydırılır
+        const dn: any = ed.view.domAtPos(ed.state.selection.from).node;
+        const el: HTMLElement | null = (dn?.nodeType === 3 ? dn.parentElement : dn)?.closest?.("p,h1,h2,h3,h4,h5,h6") || null;
+        if (el) {
+          const pm = ed.view.dom as HTMLElement;
+          const pad = parseFloat(getComputedStyle(pm).paddingLeft) || 0;
+          const base = (el.getBoundingClientRect().left - pm.getBoundingClientRect().left - pad) / scale / PX_PER_CM - (Number(par.indent) || 0);
+          cellOff = Math.round(base * 100) / 100;
+        }
+      }
     }
   } catch { par = null; }
   const ind = Number(par?.indent) || 0, fl = Number(par?.firstLine) || 0;
@@ -153,8 +166,8 @@ function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab;
         {ticks}
         <span className="mh" style={{ left: p.margins.left * PX_PER_CM }} onPointerDown={startDrag("left")} />
         <span className="mh" style={{ left: wpx - p.margins.right * PX_PER_CM }} onPointerDown={startDrag("right")} />
-        {par && <span className="ind fl" title="İlk satır girintisi (sürükleyin)" style={{ left: (p.margins.left + ind + fl) * PX_PER_CM }} onPointerDown={dragInd("first")} />}
-        {par && <span className="ind" title="Paragraf sol girintisi (sürükleyin)" style={{ left: (p.margins.left + ind) * PX_PER_CM }} onPointerDown={dragInd("left")} />}
+        {par && <span className="ind fl" title="İlk satır girintisi (sürükleyin)" style={{ left: (p.margins.left + cellOff + ind + fl) * PX_PER_CM }} onPointerDown={dragInd("first")} />}
+        {par && <span className="ind" title="Paragraf sol girintisi (sürükleyin)" style={{ left: (p.margins.left + cellOff + ind) * PX_PER_CM }} onPointerDown={dragInd("left")} />}
       </div>
     </div>
   );
@@ -256,6 +269,8 @@ export default function EditorPane(props: PaneProps) {
     },
     []
   );
+
+  useEffect(() => { if (!editor) return; return installTouch(editor.view); }, [editor]);
 
   // ---- editörü dışarı ver / kapanışta belgeyi sakla
   useEffect(() => {

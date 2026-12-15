@@ -5,6 +5,8 @@ export interface Ctx {
   cfg: FullConfig;
   setCfg: (p: Partial<FullConfig>) => void;
   ed: any | null;
+  undo?: () => void;
+  redo?: () => void;
   tab: DocTab | null;
   updateTab: (patch: Partial<DocTab>) => void;
   updatePage: (patch: Partial<PageSettings>) => void;

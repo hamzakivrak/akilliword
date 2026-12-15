@@ -311,7 +311,18 @@ export const ListTools = Extension.create({
           handleKeyDown(view: any, ev: KeyboardEvent) {
             if (ev.key !== "Backspace") return false;
             const st = autoCapKey.getState(view.state);
-            if (!st || view.state.selection.from !== st.pos || !view.state.selection.empty) return false;
+            if (!st || view.state.selection.from !== st.pos || !view.state.selection.empty) {
+              // paragraf başında Geri: önce ilk satır girintisi, sonra sol girinti kalkar (Word gibi)
+              const sel = view.state.selection;
+              if (!sel.empty || sel.$from.parentOffset !== 0 || ev.ctrlKey || ev.altKey || ev.metaKey) return false;
+              const par = sel.$from.parent;
+              if (!["paragraph", "heading"].includes(par.type.name) || sel.$from.depth > 0 && sel.$from.node(sel.$from.depth - 1).type.name === "listItem") return false;
+              const fl = Number(par.attrs.firstLine || 0), ind = Number(par.attrs.indent || 0);
+              if (!fl && !ind) return false;
+              const attrs = fl ? { ...par.attrs, firstLine: null } : { ...par.attrs, indent: ind - 1 > 0.01 ? Math.round((ind - 1) * 100) / 100 : null };
+              view.dispatch(view.state.tr.setNodeMarkup(sel.$from.before(), undefined, attrs));
+              return true;
+            }
             view.dispatch(view.state.tr.insertText(st.orig, st.pos - st.orig.length, st.pos).setMeta(autoCapKey, null));
             return true;
           },

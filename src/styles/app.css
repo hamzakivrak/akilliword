@@ -438,3 +438,7 @@ body.aw-painting .ProseMirror { cursor: copy; }
 .aw-pickhead .acts { margin-left: auto; display: flex; gap: 4px; }
 .aw-pickhead .acts button { border: 1px solid var(--border); background: var(--panel); border-radius: 10px; padding: 1px 8px; font-size: 11px; cursor: pointer; color: inherit; }
 .aw-picker .aw-chips { border: 0; max-height: 150px; }
+
+/* dokunmatik: çift dokunuşla yakınlaştırma yok; editörde uzun basış seçim içindir */
+html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
+.ProseMirror { -webkit-touch-callout: none; }

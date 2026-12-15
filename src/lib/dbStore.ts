@@ -62,10 +62,25 @@ function fromHitos(j: any, name: string, scope: "global" | "doc"): DbTable {
 
 function fromJson(j: any, name: string, scope: "global" | "doc"): DbTable {
   if (j && !Array.isArray(j) && Array.isArray(j.tableData) && Array.isArray(j.tableData[0])) return fromHitos(j, name, scope);
-  if (j && !Array.isArray(j) && j.aw === "db" && Array.isArray(j.columns)) {
-    const cols: string[] = j.columns;
-    const recs: any[] = Array.isArray(j.records) ? j.records : [];
-    return makeDb(j.name || name, [cols, ...recs.map((r) => cols.map((c) => cell(r?.[c])))], scope, { rec: Math.max(0, Math.min(recs.length - 1, Number(j.rec) || 0)) });
+  if (j && !Array.isArray(j) && Array.isArray(j.columns) && (Array.isArray(j.rows) || Array.isArray(j.records) || Array.isArray(j.data))) {
+    // AkıllıWord kaydı ({aw:"db"}) veya genel {columns, rows|records|data}: sütun adı ↔ değer eşleşmesi korunur
+    const cols: string[] = j.columns.map((c: any, i: number) => (c === null || c === undefined || String(c) === "" ? "Sütun " + (i + 1) : String(c)));
+    const src: any[] = Array.isArray(j.rows) ? j.rows : Array.isArray(j.records) ? j.records : j.data;
+    const rows: string[][] = src.map((r: any) => {
+      if (Array.isArray(r)) return cols.map((_, i) => cell(r[i]));
+      // nesne: önce orijinal sütun adıyla, sonra yinelenen/boş adlar için konumla
+      return cols.map((c, i) => cell(r?.[j.columns[i]] ?? r?.[c]));
+    });
+    // nesne kayıtlarında sütun listesinde olmayan anahtarlar yeni sütun olur
+    const extra: string[] = [];
+    for (const r of src) if (r && !Array.isArray(r) && typeof r === "object") for (const k of Object.keys(r)) if (!(j.columns as any[]).map(String).includes(k) && !extra.includes(k)) extra.push(k);
+    const allCols = [...cols, ...extra];
+    const body = rows.map((r, ri) => [...r, ...extra.map((k) => cell(src[ri]?.[k]))]);
+    return makeDb(j.name || name, [allCols, ...body], scope, { rec: Math.max(0, Math.min(body.length - 1, Number(j.rec) || 0)) });
+  }
+  if (j && !Array.isArray(j) && !j.columns) {
+    const inner = Array.isArray(j.records) ? j.records : Array.isArray(j.data) ? j.data : Array.isArray(j.rows) ? j.rows : null;
+    if (inner && inner.length) return fromJson(inner, j.name || name, scope);
   }
   if (Array.isArray(j) && j.length && typeof j[0] === "object" && !Array.isArray(j[0])) {
     const cols: string[] = [];
@@ -86,7 +101,7 @@ function fromJson(j: any, name: string, scope: "global" | "doc"): DbTable {
 
 export function dbToJson(d: DbTable): string {
   const cols = d.rows[0] || [];
-  return JSON.stringify({ aw: "db", version: 1, name: d.name, rec: d.rec, columns: cols, records: d.rows.slice(1).map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i] ?? ""]))) }, null, 2);
+  return JSON.stringify({ aw: "db", version: 1, name: d.name, rec: d.rec, columns: cols, records: d.rows.slice(1).map((r) => Object.fromEntries(cols.map((c, i) => [c, r[i] ?? ""]))), rows: d.rows.slice(1).map((r) => cols.map((_, i) => r[i] ?? "")) }, null, 2);
 }
 
 export function dbToCsv(d: DbTable): string {
