@@ -157,6 +157,15 @@ export const DEFAULT_CONFIG: FullConfig = {
       ],
     },
     {
+      id: "db",
+      label: "Veritabanı",
+      groups: [
+        { label: "Veritabanı", items: ["db-load", "db-edit", "db-save"] },
+        { label: "Kayıt", items: ["db-nav"] },
+        { label: "Değişkenler", items: ["variables", "var-highlight"] },
+      ],
+    },
+    {
       id: "review",
       label: "İnceleme",
       groups: [
@@ -185,6 +194,11 @@ export function mergeConfig(base: FullConfig, patch: Partial<FullConfig> | null 
     const have = new Set((patch as any).stylePresets.map((x: any) => x.id));
     (out as any).stylePresets = [...(patch as any).stylePresets, ...(base as any).stylePresets.filter((x: any) => !have.has(x.id))];
   } else (out as any).stylePresets = base.stylePresets;
+  // şerit: kodla gelen yeni sekmeler (ör. Veritabanı) eski kayıtlı yapılandırmada da görünsün
+  if (Array.isArray((patch as any).ribbon) && (patch as any).ribbon.length) {
+    const have = new Set((patch as any).ribbon.map((t: any) => t.id));
+    (out as any).ribbon = [...(patch as any).ribbon, ...(base as any).ribbon.filter((t: any) => !have.has(t.id))];
+  }
   for (const k of ["fonts", "sizes", "letterheads", "ribbon", "contextMenu", "floatingBar"] as const) {
     if (!Array.isArray((patch as any)[k]) || !(patch as any)[k].length) (out as any)[k] = (base as any)[k];
   }

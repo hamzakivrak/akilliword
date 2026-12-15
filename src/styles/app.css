@@ -361,3 +361,19 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-inline-region .aw-handle { pointer-events: auto; z-index: 60; }
 .aw-ir-tbl { display: inline-flex; gap: 4px; align-items: center; background: #374151; padding: 2px 6px; border-radius: 4px; }
 .aw-ir-bar input[type=text] { font-size: 12px; }
+
+/* veritabanı */
+.aw-dbnav { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; }
+.aw-dbnav select { max-width: 220px; font-size: 12px; }
+.aw-dbnav .cnt { min-width: 52px; text-align: center; font-size: 12px; }
+.aw-dbnav.compact { border-left: 1px solid var(--border); margin-left: 6px; }
+.aw-dbnav.compact .nm { font-size: 12px; opacity: .8; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-dbnav .dirty { color: #d97706; }
+.aw-dbgrid { max-height: 55vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; margin-top: 6px; }
+.aw-dbgrid table { border-collapse: collapse; font-size: 12px; }
+.aw-dbgrid th, .aw-dbgrid td { border: 1px solid var(--border); padding: 0; white-space: nowrap; }
+.aw-dbgrid th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.aw-dbgrid input { border: 0; background: transparent; padding: 3px 6px; min-width: 110px; font: inherit; color: inherit; }
+.aw-dbgrid th input { font-weight: 700; }
+.aw-dbgrid button { background: none; border: 0; cursor: pointer; padding: 2px 4px; color: inherit; }
+.aw-dbgrid tr.sel td { background: var(--accent-soft); }

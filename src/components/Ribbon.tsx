@@ -16,6 +16,28 @@ const B = (p: { on?: boolean; t: string; onClick: () => void; children: React.Re
   </button>
 );
 
+/** Veritabanı kayıt gezgini: ◀ [kayıt listesi] ▶ n/N. Hem şeritte hem üst çubukta kullanılır. */
+export function DbNav({ x, compact }: { x: Ctx; compact?: boolean }) {
+  const d = x.db;
+  if (!d) return compact ? null : <span className="aw-note" style={{ padding: "0 8px" }}>Veritabanı yüklenmedi (Yükle…)</span>;
+  const n = Math.max(0, d.rows.length - 1);
+  const go = (r: number) => x.applyDb({ ...d, rec: Math.max(0, Math.min(n - 1, r)) });
+  return (
+    <div className={"aw-dbnav" + (compact ? " compact" : "")} title={`${d.name} · ${d.scope === "doc" ? "bu belgeye özel" : "genel"}${d.dirty ? " · kaydedilmemiş değişiklik var" : ""}`}>
+      <button type="button" className="aw-btn" disabled={d.rec <= 0} onMouseDown={(e) => e.preventDefault()} onClick={() => go(d.rec - 1)}>◀</button>
+      {!compact && (
+        <select value={d.rec} onChange={(e) => go(Number(e.target.value))}>
+          {d.rows.slice(1, 2001).map((r, i) => <option key={i} value={i}>{i + 1}. {(r.filter((c) => c && c.trim()).slice(0, 2).join(" — ") || "(boş)").slice(0, 60)}</option>)}
+        </select>
+      )}
+      <b className="cnt">{d.rec + 1} / {n}</b>
+      <button type="button" className="aw-btn" disabled={d.rec >= n - 1} onMouseDown={(e) => e.preventDefault()} onClick={() => go(d.rec + 1)}>▶</button>
+      {compact && <span className="nm">{(d.rows[d.rec + 1] || []).filter((c) => c && c.trim()).slice(0, 1).join("").slice(0, 28)}</span>}
+      {d.dirty && <span className="dirty" title="Kaydedilmemiş değişiklik">●</span>}
+    </div>
+  );
+}
+
 function TableGrid({ onPick }: { onPick: (r: number, c: number) => void }) {
   const [h, setH] = useState({ r: 3, c: 3 });
   const [r, setR] = useState(3);
@@ -175,6 +197,10 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
     case "page-number":
     case "page-number-settings": return <B key={id} t="Sayfa numaralandırma" dis={!has} onClick={() => x.dlg("numbering")}>№ Sayfa no</B>;
     case "link": return <B key={id} t="Bağlantı" dis={!has} on={has && e.isActive("link")} onClick={() => x.dlg("link")}>🔗</B>;
+    case "db-load": return <B key={id} t="Veritabanı yükle: xlsx, csv, txt veya json (ilk satır = değişken adları, her satır = bir kayıt)" onClick={() => x.dbPick()}>📂 Yükle</B>;
+    case "db-edit": return <B key={id} t="Veritabanı ayrıntıları: tabloyu görüntüle ve düzenle" dis={!x.db} onClick={() => x.dlg("dbEdit")}>🗃 Ayrıntılar</B>;
+    case "db-save": return <span key={id} className="aw-row" style={{ gap: 2 }}><B t="Veritabanını JSON olarak kaydet" dis={!x.db} onClick={() => x.dbSave("json")}>💾 JSON</B><B t="Veritabanını CSV (Excel) olarak kaydet" dis={!x.db} onClick={() => x.dbSave("csv")}>CSV</B></span>;
+    case "db-nav": return <DbNav key={id} x={x} />;
     case "variables": return <B key={id} t="Kişisel değişkenler (@@anahtar)" dis={!has} onClick={() => x.dlg("variables")}>@@ Değişken</B>;
     case "variable-assign": return <B key={id} t="Seçimi değişken olarak kaydet" dis={!has} onClick={() => x.dlg("variables", { fromSelection: true })}>@@+</B>;
     case "table-ref": return <B key={id} t="Tablo verisine atıf ekle" dis={!has} onClick={() => x.dlg("tableRef")}>⚑ Atıf</B>;

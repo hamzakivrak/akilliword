@@ -1,4 +1,4 @@
-import type { DocTab, PageSettings, SplitMode, TextStylePreset } from "../types";
+import type { DbTable, DocTab, PageSettings, SplitMode, TextStylePreset } from "../types";
 import type { FullConfig } from "../lib/config";
 
 export interface Ctx {
@@ -19,4 +19,8 @@ export interface Ctx {
   userStyles: TextStylePreset[];
   setUserStyles: (s: TextStylePreset[]) => void;
   tableMenu: (x: number, y: number) => void;
+  db: DbTable | null;
+  applyDb: (d: DbTable | null, o?: { dirty?: boolean; sync?: boolean }) => void;
+  dbPick: () => void;
+  dbSave: (fmt: "json" | "csv") => void;
 }

@@ -5,13 +5,15 @@ import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, sav
 import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/storage";
 import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
 import { startDictation } from "./lib/dictation";
+import { dbToCsv, dbToJson, readDbFile, replaceInDoc } from "./lib/dbStore";
+import { headerToKey } from "./lib/tableImport";
 import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
 import { saveVersion } from "./lib/versions";
 import { regionToPrint } from "./lib/printRegion";
 import { isDirty, newTab, openTitles } from "./state";
 import type { Ctx } from "./components/ctx";
 import EditorPane from "./components/EditorPane";
-import Ribbon, { renderItem } from "./components/Ribbon";
+import Ribbon, { DbNav, renderItem } from "./components/Ribbon";
 import Dialogs from "./components/Dialogs";
 import FileMenu from "./components/FileMenu";
 import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components/Panels";
@@ -204,6 +206,44 @@ export default function App() {
     setVars([...glob, ...keep]);
     if (tab) updateTabById(tab.id, { vars: doc }, true);
   };
+  /** Seçili kaydı değişkenlere uygular; sync: belgedeki eski değerler yenisiyle değiştirilir. */
+  const applyDb = (d: DbTable | null, o: { dirty?: boolean; sync?: boolean } = {}) => {
+    const rest = effVars.filter((v) => !(v.source || "").startsWith("db:"));
+    if (!d) { setDb(null); setAllVars(rest); return; }
+    const head = d.rows[0] || [], row = d.rows[d.rec + 1] || [];
+    const fresh: SmartVariable[] = [];
+    head.forEach((h, i) => { if (h && h.trim()) fresh.push({ key: headerToKey(h), text: (row[i] ?? "").trim(), source: "db:" + d.name, scope: d.scope }); });
+    const keys = new Set(fresh.map((v) => v.key));
+    if (o.sync !== false && ed) {
+      const n = replaceInDoc(ed, fresh.map((v) => ({ o: effVars.find((y) => y.key === v.key)?.text, n: v.text })));
+      if (n) toast(n + " yerde bilgi güncellendi");
+    }
+    setAllVars([...rest.filter((v) => !keys.has(v.key)), ...fresh]);
+    setDb({ ...d, dirty: o.dirty ? true : d.dirty });
+  };
+  const dbFileRef = useRef<HTMLInputElement>(null);
+  const dbPick = () => dbFileRef.current?.click();
+  const dbLoadFile = async (f: File) => {
+    try {
+      const d = await readDbFile(f, "doc"); // varsayılan: yalnız bu belge
+      applyDb({ ...d, dirty: false, file: f.name.toLowerCase().endsWith(".json") ? f.name : undefined });
+      toast(`Veritabanı yüklendi: ${d.rows.length - 1} kayıt, ${d.rows[0].length} sütun`);
+    } catch (er: any) { toast("Veritabanı okunamadı: " + (er?.message || er), 6000); }
+  };
+  const dbSave = async (fmt: "json" | "csv"): Promise<boolean> => {
+    const d = effDb;
+    if (!d) { toast("Önce bir veritabanı yükleyin."); return false; }
+    try {
+      const base = (d.name || "veritabani").replace(/\.[^.]+$/, "");
+      const text = fmt === "json" ? dbToJson(d) : dbToCsv(d);
+      const r = await saveBytes({ suggestedName: base + "." + fmt, bytes: textBytes(text), mime: fmt === "json" ? "application/json" : "text/csv", saveAs: true });
+      if (!r) return false;
+      setDb({ ...d, dirty: false, file: r.name });
+      toast("Veritabanı kaydedildi: " + r.name);
+      return true;
+    } catch (er: any) { toast("Kaydedilemedi: " + (er?.message || er), 6000); return false; }
+  };
+  const dbDirty = () => !!(dbGlobal?.dirty || tabsRef.current.some((t) => t.db?.dirty));
   const setUserStyles = (s: TextStylePreset[]) => { setUserStylesState(s); ls.set("aw.styles", s); };
   useEffect(() => { secureGet("aw.keys").then((s) => { try { if (s) setKeysState(JSON.parse(s)); } catch { /* bozuk */ } keysLoaded.current = true; }); }, []);
   const setKeys = (k: ApiKeyEntry[]) => { setKeysState(k); if (keysLoaded.current) secureSet("aw.keys", JSON.stringify(k)).then((ok) => !ok && toast("Anahtarlar şifrelenemedi; bu oturumda saklanmadı.")); };
@@ -245,7 +285,12 @@ export default function App() {
   const requestClose = (id: string) => {
     if (tabs.length <= 1) { toast("Tek belge açık olduğu için kapatılamaz. Yeni belge açabilir ya da bu belgeyi kaydedip uygulamayı kapatabilirsiniz.", 5000); return; }
     const t = tabById(id);
-    if (t && isDirty(t)) { setActiveId(id); setConfirm({ kind: "tab", tabId: id }); } else closeTabNow(id);
+    if (t && isDirty(t)) { setActiveId(id); setConfirm({ kind: "tab", tabId: id }); return; }
+    if (t?.db?.dirty) {
+      setActiveId(id);
+      if (window.confirm("Bu belgeye özel veritabanında kaydedilmemiş değişiklikler var. Veritabanı JSON olarak kaydedilsin mi?\n\nTamam: kaydet ve kapat · İptal: kaydetmeden kapat")) { void dbSave("json").then((ok) => ok && closeTabNow(id)); return; }
+    }
+    closeTabNow(id);
   };
 
   const setSplit = (m: SplitMode) => {
@@ -424,6 +469,7 @@ export default function App() {
   const ctx: Ctx = {
     cfg, setCfg, ed, tab, updateTab, updatePage, dlg: (name, props) => setDlg({ name, props }), toast, act, side, setSide, split, setSplit,
     dictating: !!dictStatus, userStyles, setUserStyles, tableMenu: (x, y) => setTblMenu({ x, y }),
+    db: effDb, applyDb, dbPick, dbSave: (f) => void dbSave(f),
   };
 
   // ---- global kısayollar ----
@@ -481,16 +527,18 @@ export default function App() {
 
   // ---- kapatma koruması ----
   useEffect(() => {
-    const bu = (e: BeforeUnloadEvent) => { if (tabsRef.current.some(isDirty)) { snapshot(); e.preventDefault(); e.returnValue = ""; } };
+    const bu = (e: BeforeUnloadEvent) => { if (tabsRef.current.some(isDirty) || dbDirtyRef.current()) { snapshot(); e.preventDefault(); e.returnValue = ""; } };
     window.addEventListener("beforeunload", bu);
     let un: any;
     if (isTauri()) {
       import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-        un = await getCurrentWindow().onCloseRequested((ev: any) => { if (tabsRef.current.some(isDirty)) { ev.preventDefault(); setConfirm({ kind: "app" }); } });
+        un = await getCurrentWindow().onCloseRequested((ev: any) => { if (tabsRef.current.some(isDirty) || dbDirtyRef.current()) { ev.preventDefault(); setConfirm({ kind: "app" }); } });
       }).catch(() => {});
     }
     return () => { window.removeEventListener("beforeunload", bu); un?.(); };
   }, []);
+  const dbDirtyRef = useRef(dbDirty);
+  dbDirtyRef.current = dbDirty;
   const quitApp = async () => { try { const { getCurrentWindow } = await import("@tauri-apps/api/window"); await kvDel("recovery"); await getCurrentWindow().destroy(); } catch { window.close(); } };
 
   // ---- sürükle bırak ----
@@ -625,6 +673,7 @@ export default function App() {
           ))}
           <button className="aw-tab" onClick={() => act("newDoc")} title="Yeni belge">＋</button>
         </div>
+        <DbNav x={ctx} compact />
         <div className="aw-topbtns">
           <button title="Kaydet (Ctrl+S)" onClick={() => act("save")}>💾</button>
           <button title="Yazdır (Ctrl+P)" onClick={() => act("print")}>🖨</button>
@@ -632,6 +681,7 @@ export default function App() {
           <button title="Kılavuz" onClick={() => act("manual")}>?</button>
         </div>
       </div>
+      <input ref={dbFileRef} type="file" accept=".xlsx,.csv,.tsv,.txt,.json" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) void dbLoadFile(f); ev.target.value = ""; }} />
       <Ribbon x={ctx} collapsed={collapsed} setCollapsed={setCollapsed} />
       <div className="aw-work">
         <div className={"aw-panes " + (split === "none" ? "" : "split " + split)}>{paneEls}</div>
@@ -685,11 +735,11 @@ export default function App() {
             <button className="aw-primary" onClick={async () => {
               const c = confirm;
               if (c.kind === "tab") { const t = tabById(c.tabId!); if (t && (await saveTab(t))) { setConfirm(null); closeTabNow(t.id); } }
-              else { for (const t of tabsRef.current.filter(isDirty)) if (!(await saveTab(t))) return; setConfirm(null); quitApp(); }
+              else { for (const t of tabsRef.current.filter(isDirty)) if (!(await saveTab(t))) return; if (dbDirty() && !(await dbSave("json"))) return; setConfirm(null); quitApp(); }
             }}>Kaydet</button>
           </>
         }>
-          <div>{confirm.kind === "tab" ? `“${tabById(confirm.tabId!)?.title}” belgesindeki değişiklikler kaydedilsin mi?` : "Kaydedilmemiş belgeler var. Çıkmadan önce kaydedilsin mi?"}</div>
+          <div>{confirm.kind === "tab" ? `“${tabById(confirm.tabId!)?.title}” belgesindeki değişiklikler kaydedilsin mi?` : "Kaydedilmemiş belgeler var. Çıkmadan önce kaydedilsin mi?"}{dbDirty() && <div className="aw-note" style={{ marginTop: 8 }}>Veritabanında kaydedilmemiş değişiklikler var — “Kaydet” veritabanını da JSON olarak kaydeder.</div>}</div>
         </Modal>
       )}
       {recovery && (

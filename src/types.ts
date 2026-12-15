@@ -118,6 +118,8 @@ export interface DbTable {
   rows: string[][];
   rec: number; // seçili kayıt (rows[rec+1])
   scope: "global" | "doc";
+  dirty?: boolean; // dosyaya kaydedilmemiş değişiklik
+  file?: string; // son kaydedilen dosya adı
 }
 
 export interface SmartVariable {

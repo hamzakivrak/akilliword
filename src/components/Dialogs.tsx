@@ -357,6 +357,49 @@ function LinkDlg({ x, close }: DlgProps) {
 }
 
 // ---------------- Değişkenler ----------------
+function DbDlg({ x, close }: DlgProps) {
+  const db = x.db;
+  const [d, setD] = useState<DbTable | null>(db ? { ...db, rows: db.rows.map((r) => [...r]) } : null);
+  const [q, setQ] = useState("");
+  const [changed, setChanged] = useState(false);
+  if (!d) return <Modal title="Veritabanı" size="narrow" onClose={close} footer={<Foot close={close} />}><div className="aw-note">Henüz veritabanı yüklenmedi. Şeritte Veritabanı → Yükle…</div></Modal>;
+  const upd = (nd: DbTable) => { setD(nd); setChanged(true); };
+  const setCell = (r: number, c: number, v: string) => upd({ ...d, rows: d.rows.map((row, i) => (i === r ? row.map((cc, j) => (j === c ? v : cc)) : row)) });
+  const addRow = () => upd({ ...d, rows: [...d.rows, d.rows[0].map(() => "")], rec: d.rows.length - 1 });
+  const delRow = (r: number) => { if (d.rows.length <= 2) return; const rows = d.rows.filter((_, i) => i !== r); upd({ ...d, rows, rec: Math.min(d.rec, rows.length - 2) }); };
+  const addCol = () => { const nm = window.prompt("Yeni sütun (değişken) adı:"); if (nm && nm.trim()) upd({ ...d, rows: d.rows.map((r, i) => [...r, i === 0 ? nm.trim() : ""]) }); };
+  const delCol = (c: number) => { if (d.rows[0].length <= 1) return; if (window.confirm(`“${d.rows[0][c]}” sütunu silinsin mi?`)) upd({ ...d, rows: d.rows.map((r) => r.filter((_, j) => j !== c)) }); };
+  const rows = d.rows.slice(1).map((r, i) => ({ r, i })).filter(({ r }) => !q.trim() || r.join(" ").toLocaleLowerCase("tr").includes(q.trim().toLocaleLowerCase("tr")));
+  const shown = rows.slice(0, 300);
+  return (
+    <Modal title={`Veritabanı: ${d.name}`} size="wide" onClose={close} footer={<Foot close={close} ok={() => { x.applyDb(d, { dirty: changed || d.dirty }); close(); }} okLabel="Uygula" />}>
+      <div className="aw-note">{d.rows.length - 1} kayıt × {d.rows[0].length} sütun · Başlık satırındaki adlar <b>@@ad</b> değişkenleridir (boşluk → _). Satırın başındaki ◉ ile aktif kaydı seçin; hücreleri doğrudan düzenleyebilirsiniz. “Uygula” değişkenleri günceller; kalıcı dosya için Şerit → 💾 JSON.</div>
+      <div className="aw-row" style={{ flexWrap: "wrap" }}>
+        <input className="aw-in" placeholder="Kayıt ara…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 180 }} />
+        <button className="aw-secondary" onClick={addRow}>＋ Kayıt</button>
+        <button className="aw-secondary" onClick={addCol}>＋ Sütun</button>
+        <label><input type="radio" checked={d.scope === "doc"} onChange={() => upd({ ...d, scope: "doc" })} /> Bu belge</label>
+        <label><input type="radio" checked={d.scope === "global"} onChange={() => upd({ ...d, scope: "global" })} /> Genel</label>
+        <span className="aw-note">{rows.length > shown.length ? `İlk ${shown.length} kayıt gösteriliyor (arayın)` : ""}</span>
+      </div>
+      <div className="aw-dbgrid">
+        <table>
+          <thead><tr><th></th>{d.rows[0].map((h, c) => <th key={c}><input value={h} onChange={(e) => setCell(0, c, e.target.value)} /><button title="Sütunu sil" onClick={() => delCol(c)}>✕</button></th>)}<th></th></tr></thead>
+          <tbody>
+            {shown.map(({ r, i }) => (
+              <tr key={i} className={i === d.rec ? "sel" : ""}>
+                <td><button title="Bu kaydı seç" onClick={() => setD({ ...d, rec: i })}>{i === d.rec ? "◉" : "○"}</button> <small>{i + 1}</small></td>
+                {r.map((v, c) => <td key={c}><input value={v} onChange={(e) => setCell(i + 1, c, e.target.value)} onFocus={() => d.rec !== i && setD({ ...d, rec: i })} /></td>)}
+                <td><button title="Kaydı sil" onClick={() => delRow(i + 1)}>🗑</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Modal>
+  );
+}
+
 function VarsDlg({ x, props, close, vars, setVars, db, setDb }: DlgProps) {
   const e = x.ed;
   const sel = props?.fromSelection ? selectedText(e) : "";
@@ -636,7 +679,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, dbEdit: DbDlg, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;
