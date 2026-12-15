@@ -392,3 +392,23 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-chips label.on { background: var(--accent-soft); border-color: var(--accent); }
 .aw-chips label input[type=checkbox] { margin: 0; }
 .aw-chips label select { font-size: 11px; border: 0; background: transparent; }
+
+.aw-tqbar { position: fixed; transform: translateX(-100%); z-index: 40; display: flex; align-items: center; gap: 2px; padding: 2px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.18); font-size: 11px; }
+.aw-tqbar .sp { margin-left: 8px; }
+.aw-tqbar span { opacity: .65; margin-right: 2px; }
+.aw-tqb { border: 1px solid var(--border); background: var(--panel); border-radius: 4px; min-width: 26px; height: 22px; cursor: pointer; font-size: 12px; color: inherit; }
+.aw-tqb:hover { background: var(--accent-soft); }
+.aw-tqb.del { color: #dc2626; font-weight: 700; }
+
+.aw-ir-tblform { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border: 1px dashed var(--border); border-radius: 5px; font-size: 12px; }
+
+body.aw-painting .ProseMirror { cursor: copy; }
+
+.aw-listgal { display: grid; grid-template-columns: repeat(3, 124px); gap: 6px; padding: 6px; max-height: 60vh; overflow: auto; }
+.aw-listcard { border: 1px solid var(--border); border-radius: 6px; background: #fff; color: #222; padding: 4px 6px 3px; cursor: pointer; text-align: left; }
+.aw-listcard:hover { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.aw-listcard.on { border-color: var(--accent); background: var(--accent-soft); }
+.aw-listcard .pv { font-family: "Times New Roman", serif; font-size: 11px; line-height: 1.35; height: 62px; overflow: hidden; white-space: nowrap; }
+.aw-listcard .pv b { display: inline-block; min-width: 20px; font-weight: 600; }
+.aw-listcard .pv span { color: #555; }
+.aw-listcard .nm { font-size: 10px; text-align: center; color: #666; border-top: 1px solid #eee; margin-top: 2px; padding-top: 1px; }

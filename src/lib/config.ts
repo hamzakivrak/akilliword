@@ -131,7 +131,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       label: "Giriş",
       groups: [
         { label: "Pano", items: ["undo", "redo", "paste-mode"] },
-        { label: "Yazı tipi", items: ["font-family", "font-size", "bold", "italic", "underline", "strike", "sup", "sub", "text-color", "highlight", "clear-format"] },
+        { label: "Yazı tipi", items: ["font-family", "font-size", "bold", "italic", "underline", "strike", "sup", "sub", "text-color", "highlight", "format-painter", "clear-format"] },
         { label: "Paragraf", items: ["bullet-menu", "number-menu", "outdent", "indent", "align-left", "align-center", "align-right", "align-justify", "line-height"] },
         { label: "Stiller", items: ["styles"] },
         { label: "Düzenleme", items: ["find", "ai"] },
@@ -161,7 +161,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       label: "Veritabanı",
       groups: [
         { label: "Veritabanı", items: ["db-load", "db-edit", "db-save"] },
-        { label: "Kayıt", items: ["db-nav"] },
+        { label: "Kayıt", items: ["db-nav", "db-search"] },
         { label: "Analiz", items: ["db-stats"] },
         { label: "Değişkenler", items: ["variables", "var-highlight"] },
       ],
@@ -203,7 +203,11 @@ export function mergeConfig(base: FullConfig, patch: Partial<FullConfig> | null 
         const b = (base as any).ribbon.find((y: any) => y.id === t.id);
         if (!b || !Array.isArray(t.groups) || t.id !== "db") return t;
         const gl = new Set(t.groups.map((g: any) => g.label));
-        return { ...t, groups: [...t.groups, ...b.groups.filter((g: any) => !gl.has(g.label))] };
+        const merged = t.groups.map((g: any) => {
+          const bg = b.groups.find((y: any) => y.label === g.label);
+          return bg ? { ...g, items: [...g.items, ...bg.items.filter((it: any) => !g.items.includes(it))] } : g;
+        });
+        return { ...t, groups: [...merged, ...b.groups.filter((g: any) => !gl.has(g.label))] };
       }),
       ...(base as any).ribbon.filter((t: any) => !have.has(t.id)),
     ];

@@ -5,6 +5,7 @@ import { legacyToBlocks } from "../editor/regionHtml";
 import { loadImageFile } from "../lib/imageUtil";
 import type { Region, RegionPages } from "../types";
 import { REGION_PAGES } from "../lib/regionPages";
+import { setAllCells, currentTable } from "../editor/tables";
 
 /** Yazarken ara değerleri ("1." , "-") bozmayan sayı alanı: yerel metin tutar, geçerli sayıda dışarı bildirir. */
 function NumField({ value, onChange, width = 54, step = 0.25, min }: { value: number; onChange: (v: number) => void; width?: number; step?: number; min?: number }) {
@@ -84,6 +85,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     return () => { ed.off("selectionUpdate", f); ed.off("transaction", f); };
   }, [ed]);
   if (!ed) return null;
+  const inTable = !!currentTable(ed.state);
   const attr = (k: string) => Number((ed.getAttributes("heading")[k] ?? ed.getAttributes("paragraph")[k]) || 0);
   const save = () => {
     const blocks = ed.getJSON().content || [];
@@ -120,7 +122,26 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
         {ed.isActive("image") && (
           <label title="Resim genişliği (px)">resim <NumField width={58} step={5} min={16} value={Number(ed.getAttributes("image").width) || 100} onChange={(v) => chain().updateAttributes("image", { width: Math.max(16, v), height: null }).run()} /></label>
         )}
-        {B("▦", () => chain().insertTable({ rows: 1, cols: 3, withHeaderRow: false }).run(), "Tablo ekle (1×3)")}
+        {B("▦", () => setTblForm((f) => (f ? null : { r: 1, c: 3 })), "Tablo ekle (satır × sütun seç)", !!tblForm)}
+        {tblForm && (
+          <span className="aw-ir-tblform">
+            <NumField width={40} step={1} min={1} value={tblForm.r} onChange={(v) => setTblForm({ ...tblForm, r: Math.max(1, Math.min(30, Math.round(v))) })} /> satır ×
+            <NumField width={40} step={1} min={1} value={tblForm.c} onChange={(v) => setTblForm({ ...tblForm, c: Math.max(1, Math.min(12, Math.round(v))) })} /> sütun
+            <button className="aw-ir-btn ok" onMouseDown={(e) => e.preventDefault()} onClick={() => { chain().insertTable({ rows: tblForm.r, cols: tblForm.c, withHeaderRow: false }).run(); setTblForm(null); }}>Ekle</button>
+          </span>
+        )}
+        {inTable && (
+          <span className="aw-ir-tblform" title="Tablo araçları">
+            {B("＋S", () => chain().addRowAfter().run(), "Alta satır ekle")}
+            {B("−S", () => chain().deleteRow().run(), "Satırı sil")}
+            {B("＋Sü", () => chain().addColumnAfter().run(), "Sağa sütun ekle")}
+            {B("−Sü", () => chain().deleteColumn().run(), "Sütunu sil")}
+            {B("⊞", () => chain().mergeCells().run(), "Seçili hücreleri birleştir (hücreleri sürükleyerek seçin)")}
+            {B("⊟", () => chain().splitCell().run(), "Birleşik hücreyi böl")}
+            {B("▤ çizgiler", () => { const w = Number(ed.getAttributes("tableCell").borderWidth ?? ed.getAttributes("tableHeader").borderWidth ?? 1); setAllCells(ed, { borderWidth: w === 0 ? 1 : 0, borders: null }); }, "Tablo çizgilerini göster / gizle")}
+            {B("🗑", () => chain().deleteTable().run(), "Tabloyu sil")}
+          </span>
+        )}
         {B("{sayfa}", () => chain().insertContent("{sayfa}").run(), "Sayfa numarası")}
         {B("{toplam}", () => chain().insertContent("{toplam}").run(), "Toplam sayfa")}
         <label title="Yazı boyutu (pt)">pt <NumField width={48} step={1} min={6} value={fs} onChange={(v) => setFs(Math.min(40, Math.max(6, v)))} /></label>

@@ -8,10 +8,10 @@ import { startDictation } from "./lib/dictation";
 import { callAi } from "./lib/ai";
 import { dbToCsv, dbToJson, readDbFile, replaceInDoc } from "./lib/dbStore";
 import { headerToKey } from "./lib/tableImport";
-import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
+import { cmToPx, pageDims, PX_PER_CM, uid } from "./lib/units";
 import { saveVersion } from "./lib/versions";
 import { regionToPrint } from "./lib/printRegion";
-import { isDirty, newTab, openTitles } from "./state";
+import { isDirty, lowestFreeNo, newTab, openTitles } from "./state";
 import type { Ctx } from "./components/ctx";
 import EditorPane from "./components/EditorPane";
 import Ribbon, { DbNav, renderItem } from "./components/Ribbon";
@@ -20,7 +20,7 @@ import FileMenu from "./components/FileMenu";
 import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components/Panels";
 import { Flyout, MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
 import { acceptAll, rejectAll } from "./editor/review";
-import { applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
+import { applyPainter, painter, applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
 import { currentTable, setAllCells } from "./editor/tables";
 import { insertImageFile } from "./editor/paste";
 
@@ -481,6 +481,14 @@ export default function App() {
     db: effDb, applyDb, dbPick, dbSave: (f) => void dbSave(f),
   };
 
+  // ---- biçim boyacısı: metin seçilince uygula, Esc ile vazgeç ----
+  useEffect(() => {
+    const up = () => { setTimeout(() => { if (painter.preset && ed && ed.isFocused) { if (applyPainter(ed)) toast("Biçim uygulandı"); } }, 0); };
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape" && painter.preset) { painter.preset = null; document.body.classList.remove("aw-painting"); } };
+    document.addEventListener("mouseup", up); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mouseup", up); document.removeEventListener("keydown", key); };
+  }, [ed]);
+
   // ---- global kısayollar ----
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -529,7 +537,15 @@ export default function App() {
   const loadRecovery = async () => {
     const r = recovery || (await kvGet<any>("recovery"));
     if (!r?.tabs?.length) return toast("Kurtarılacak oturum yok.");
-    for (const t of r.tabs) addTab({ ...t, id: t.id + "_r", rev: 1, savedRev: 0 }, false);
+    const taken: string[] = [];
+    for (const t of r.tabs) {
+      let title = t.title;
+      if (/^Belge\s?\d+\./i.test(title || "")) { // adsız belge: Kurtarma1, Kurtarma2… (açık sekmelere göre ilk boş numara)
+        title = `Kurtarma${lowestFreeNo("Kurtarma", taken)}${(title.match(/\.[^.]+$/) || [".docx"])[0]}`;
+        taken.push(title);
+      }
+      addTab({ ...t, title, id: uid("tab"), rev: 1, savedRev: 0 }, false);
+    }
     setRecovery(null);
     toast(`${r.tabs.length} belge kurtarıldı.`);
   };

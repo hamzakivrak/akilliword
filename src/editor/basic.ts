@@ -294,12 +294,19 @@ export const ListTools = Extension.create({
             const $from = state.doc.resolve(from);
             if (!$from.parent.isTextblock || $from.parent.type.name === "codeBlock") return false;
             const before = $from.parent.textBetween(0, $from.parentOffset);
-            const m = before.match(/(\S+?)([.!?…])\s+$/u);
-            if (!m) return false;
-            const word = m[1].replace(/^[("'“‘\[]+/, "");
-            if (!word || /\d/.test(word) || word.length < 2 && !/^[\p{Lu}]$/u.test(word)) return false;
-            if (word.length === 1) return false;
-            if (m[2] === "." && /^(vb|vs|örn|bkz|sn|dr|no|prof|doç|yrd|av|müh|mah|cad|sok|tel|sf|ör|vd|yy|age|etc|mr|mrs|ms|fig)$/iu.test(word)) return false;
+            let inCell = false;
+            for (let d = $from.depth; d > 0; d--) { const nn = $from.node(d).type.name; if (nn === "tableCell" || nn === "tableHeader") inCell = true; }
+            if (before.trim() === "") {
+              // paragraf başı (Enter sonrası): tablo hücrelerinde veri girişini bozmamak için uygulanmaz
+              if (inCell || !["paragraph", "heading"].includes($from.parent.type.name)) return false;
+            } else {
+              const m = before.match(/(\S+?)([.!?…])\s+$/u);
+              if (!m) return false;
+              const word = m[1].replace(/^[("'“‘\[]+/, "");
+              if (!word || /\d/.test(word) || word.length < 2 && !/^[\p{Lu}]$/u.test(word)) return false;
+              if (word.length === 1) return false;
+              if (m[2] === "." && /^(vb|vs|örn|bkz|sn|dr|no|prof|doç|yrd|av|müh|mah|cad|sok|tel|sf|ör|vd|yy|age|etc|mr|mrs|ms|fig)$/iu.test(word)) return false;
+            }
             const up = text === "i" ? "İ" : text.toLocaleUpperCase("tr");
             if (up === text) return false;
             const tr = state.tr.insertText(up, from, to).setMeta(autoCapKey, { pos: from + 1, orig: text });

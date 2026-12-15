@@ -1,11 +1,12 @@
 import { StyleGalleryBody } from "./StyleGallery";
 import { toggleVarHighlight } from "../editor/variables";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { Ctx } from "./ctx";
 import { ColorGrid, Dropdown, Ic, MenuItem, Sep } from "./ui";
 import { LIST_STYLES } from "../editor/basic";
 import { SHAPE_LIST, defaultShape, shapeInnerSvg } from "../lib/shapes";
-import { applyPreset, captureStyle, currentFont, currentSizePt, setFont, setSize, stepSize, withBlockRange, ch } from "../editor/commands";
+import ListGallery from "./ListGallery";
+import { applyPreset, captureStyle, painter, startPainter, currentFont, currentSizePt, setFont, setSize, stepSize, withBlockRange, ch } from "../editor/commands";
 import { currentTable, insertTableRC } from "../editor/tables";
 import { SPECIAL_CHARS } from "../state";
 import type { ThemeMode } from "../types";
@@ -35,6 +36,48 @@ export function DbNav({ x, compact }: { x: Ctx; compact?: boolean }) {
       {compact && <span className="nm">{(d.rows[d.rec + 1] || []).filter((c) => c && c.trim()).slice(0, 1).join("").slice(0, 28)}</span>}
       {d.dirty && <span className="dirty" title="Kaydedilmemiş değişiklik">●</span>}
     </div>
+  );
+}
+
+/** Veritabanında arama: eşleşen kayıtlar listelenir, seçilen kayıt etkinleştirilir (Enter: sıradaki eşleşme). */
+export function DbSearch({ x }: { x: Ctx }) {
+  const d = x.db;
+  const [q, setQ] = useState("");
+  const low = (t: string) => t.toLocaleLowerCase("tr");
+  const matches = useMemo(() => {
+    if (!d || !q.trim()) return [] as number[];
+    const needle = low(q.trim());
+    const out: number[] = [];
+    d.rows.slice(1).forEach((r, i) => { if (low(r.join(" \u0001 ")).includes(needle)) out.push(i); });
+    return out;
+  }, [d, q]);
+  if (!d) return null;
+  const go = (r: number) => x.applyDb({ ...d, rec: r });
+  const next = () => {
+    if (!matches.length) { x.toast(q.trim() ? "Eşleşme yok" : "Aranacak metni yazın"); return; }
+    const after = matches.find((m) => m > d.rec);
+    go(after !== undefined ? after : matches[0]);
+  };
+  const snippet = (i: number) => {
+    const r = d.rows[i + 1], needle = low(q.trim());
+    const hit = r.findIndex((c) => low(c).includes(needle));
+    const first = r.filter((c) => c && c.trim())[0] || "(boş)";
+    return `${i + 1}. ${first.slice(0, 28)}${hit >= 0 ? ` · ${d.rows[0][hit]}: ${r[hit].slice(0, 36)}` : ""}`;
+  };
+  return (
+    <span className="aw-row" style={{ gap: 3 }}>
+      <input className="aw-in" style={{ width: 150, height: 26 }} placeholder="Veride ara…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); next(); } }} />
+      <B t="Sıradaki eşleşen kaydı etkinleştir (Enter)" onClick={next}>🔍 Ara</B>
+      {q.trim() && <small>{matches.length} kayıt</small>}
+      {matches.length > 0 && (
+        <Dropdown title="Eşleşen kayıtlar" button={<>Sonuçlar ▾</>} render={(close) => (
+          <div style={{ maxHeight: "50vh", overflow: "auto", minWidth: 280 }}>
+            {matches.slice(0, 100).map((m) => <MenuItem key={m} label={snippet(m)} k={m === d.rec ? "etkin" : ""} onClick={() => { go(m); close(); }} />)}
+            {matches.length > 100 && <div className="aw-note">İlk 100 eşleşme gösteriliyor; aramayı daraltın.</div>}
+          </div>
+        )} />
+      )}
+    </span>
   );
 }
 
@@ -115,6 +158,7 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
           <ColorGrid allowNone noneLabel="Vurguyu kaldır" onPick={(c) => { c ? ch(e).setHighlight({ color: c }).run() : ch(e).unsetHighlight().run(); close(); }} />
         )} />
       );
+    case "format-painter": return <B key={id} t="Biçim boyacısı: önce biçimi alınacak metne tıklayın, sonra bu düğmeye basıp biçimin uygulanacağı metni seçin (Esc: vazgeç)" dis={!has} on={!!painter.preset} onClick={() => { const on = startPainter(e); x.toast(on ? "Biçim alındı — uygulanacak metni seçin" : "Biçim boyacısı kapatıldı"); }}>🖌</B>;
     case "clear-format": return <B key={id} t="Biçimi temizle" dis={!has} onClick={() => withBlockRange(e, () => ch(e).unsetAllMarks().run())}>⌫</B>;
     case "bullet-menu":
     case "number-menu": {
@@ -123,7 +167,12 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
       return (
         <Dropdown key={id} title={kind === "bullet" ? "Madde işaretleri" : "Numaralandırma"} disabled={!has} className={"aw-btn" + (active ? " on" : "")} button={<>{kind === "bullet" ? "•≡" : "1≡"} ▾</>} render={(close) => (
           <>
-            {LIST_STYLES.filter((s) => s.kind === kind).map((s) => <MenuItem key={s.id} icon={s.sample} label={s.label} onClick={() => { e.chain().focus().setListStyle(s.id, kind).run(); close(); }} />)}
+            <ListGallery kind={kind} current={active ? e.getAttributes(kind === "bullet" ? "bulletList" : "orderedList").listStyle || (kind === "bullet" ? "disc" : "decimal") : undefined} onPick={(sid) => { e.chain().focus().setListStyle(sid, kind).run(); close(); }} />
+            {kind === "ordered" && <div className="aw-note" style={{ padding: "2px 8px" }}>“1. 1.1 1.1.1” ile çok düzeyli numara: madde başında <b>Tab</b> = alt düzey (1.1), <b>Shift+Tab</b> = üst düzey.</div>}
+            <div className="aw-row" style={{ padding: "0 8px", gap: 4 }}>
+              <button className="aw-secondary" onMouseDown={(ev) => ev.preventDefault()} disabled={!e.isActive("listItem")} onClick={() => { ch(e).sinkListItem("listItem").run(); }}>⇥ Alt düzey</button>
+              <button className="aw-secondary" onMouseDown={(ev) => ev.preventDefault()} disabled={!e.isActive("listItem")} onClick={() => { ch(e).liftListItem("listItem").run(); }}>⇤ Üst düzey</button>
+            </div>
             <Sep />
             {kind === "ordered" && (
               <>
@@ -201,6 +250,7 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
     case "db-edit": return <B key={id} t="Veritabanı ayrıntıları: tabloyu görüntüle ve düzenle" dis={!x.db} onClick={() => x.dlg("dbEdit")}>🗃 Ayrıntılar</B>;
     case "db-save": return <span key={id} className="aw-row" style={{ gap: 2 }}><B t="Veritabanını JSON olarak kaydet" dis={!x.db} onClick={() => x.dbSave("json")}>💾 JSON</B><B t="Veritabanını CSV (Excel) olarak kaydet" dis={!x.db} onClick={() => x.dbSave("csv")}>CSV</B></span>;
     case "db-stats": return <B key={id} t="Analiz: ortalama, toplam, frekans, korelasyon… grafik ve değişken üret (komutla veya elle)" dis={!x.db || !has} onClick={() => x.dlg("dbStats")}>📈 Analiz</B>;
+    case "db-search": return <DbSearch key={id} x={x} />;
     case "db-nav": return <DbNav key={id} x={x} />;
     case "variables": return <B key={id} t="Kişisel değişkenler (@@anahtar)" dis={!has} onClick={() => x.dlg("variables")}>@@ Değişken</B>;
     case "variable-assign": return <B key={id} t="Seçimi değişken olarak kaydet" dis={!has} onClick={() => x.dlg("variables", { fromSelection: true })}>@@+</B>;

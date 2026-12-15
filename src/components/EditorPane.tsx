@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import InlineRegion from "./InlineRegion";
+import TableQuickBar from "./TableQuickBar";
 import { regionBlocksHtml } from "../editor/regionHtml";
 import type { DocTab, PageSettings, Region, SmartVariable } from "../types";
 import type { FullConfig } from "../lib/config";
@@ -456,6 +457,7 @@ export default function EditorPane(props: PaneProps) {
             {sheets}
             <div className="aw-editor" style={fontStyle}>
               <EditorContent editor={editor} />
+              <TableQuickBar ed={editor} />
             </div>
             {corner && (
               <div

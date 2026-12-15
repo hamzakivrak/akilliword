@@ -4,9 +4,10 @@ import { defaultPageSettings, uid } from "./lib/units";
 
 /** Açık sekme adlarını veren sağlayıcı (App kurar). Yeni belge adı, kullanılmayan en küçük numarayı alır. */
 export const openTitles = { get: (): string[] => [] as string[] };
-function lowestFreeNo(): number {
+export function lowestFreeNo(prefix = "Belge", extra: string[] = []): number {
   const used = new Set<number>();
-  for (const t of openTitles.get()) { const m = /^Belge\s?(\d+)\./i.exec(t); if (m) used.add(Number(m[1])); }
+  const re = new RegExp("^" + prefix + "\\s?(\\d+)\\.", "i");
+  for (const t of [...openTitles.get(), ...extra]) { const m = re.exec(t); if (m) used.add(Number(m[1])); }
   let n = 1;
   while (used.has(n)) n++;
   return n;

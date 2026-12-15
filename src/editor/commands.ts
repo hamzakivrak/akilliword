@@ -229,3 +229,26 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
 }
 
 export { currentTable, setAllCells };
+
+/** Biçim boyacısı: seçimin biçimini yakalar, sonraki seçime/paragrafa uygular. */
+export const painter: { preset: TextStylePreset | null } = { preset: null };
+export function startPainter(e: Ed): boolean {
+  if (painter.preset) { painter.preset = null; document.body.classList.remove("aw-painting"); return false; }
+  painter.preset = captureStyle(e, "_");
+  document.body.classList.add("aw-painting");
+  return true;
+}
+export function applyPainter(e: Ed): boolean {
+  const p = painter.preset;
+  if (!p) return false;
+  const { from, to, empty } = e.state.selection;
+  if (empty) {
+    const $f = e.state.selection.$from;
+    if (!$f.parent.isTextblock || $f.parent.content.size === 0) return false;
+    e.chain().focus().setTextSelection({ from: $f.start(), to: $f.end() }).run();
+  } else void (from + to);
+  applyPreset(e, p);
+  painter.preset = null;
+  document.body.classList.remove("aw-painting");
+  return true;
+}
