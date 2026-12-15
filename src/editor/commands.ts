@@ -1,7 +1,7 @@
 import { parseTextTable, tableJson } from "../lib/tableJson";
 import type { TextStylePreset } from "../types";
 import { CaseMode, convertCase, detectCase } from "../lib/textCase";
-import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells, setTablePosition } from "./tables";
+import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, selectLinkedTables, setAllCells, setTablePosition, toggleSep } from "./tables";
 
 /** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
 export type Ed = any;
@@ -192,7 +192,7 @@ export interface Op {
 }
 
 /** Tablo işlemleri: sağ tık menüsü, köşe menüsü ve araç çubuğu ortak kullanır. */
-export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void; rules: () => void; border: () => void; color: () => void; textWidthPx: number }): Op[] {
+export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void; rules: () => void; border: () => void; color: () => void; textWidthPx: number; props?: () => void }): Op[] {
   const c = () => e.chain().focus();
   const cell = activeCell(e);
   const hasFormula = !!cell?.node.attrs.formula;
@@ -225,6 +225,10 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
     { id: "noformula", label: "Formülü kaldır", run: () => c().setCellAttribute("formula", null).run() },
     { id: "keyword", label: "Anahtar kelime ata…", run: ask.keyword },
     { id: "rules", label: "Koşullu kurallar…", run: ask.rules },
+    { id: "props", label: "Tablo özellikleri…", run: () => ask.props?.(), sep: true },
+    { id: "sepUp", label: "Üstündeki tablodan ayır / bağla", run: () => void toggleSep(e, false) },
+    { id: "sepDown", label: "Alttaki tablodan ayır / bağla", run: () => void toggleSep(e, true) },
+    { id: "selLinked", label: "Bağlı tabloların hepsini seç", run: () => void selectLinkedTables(e) },
     { id: "delTable", label: "Tabloyu sil", run: () => c().deleteTable().run(), danger: true, sep: true },
   ];
 }

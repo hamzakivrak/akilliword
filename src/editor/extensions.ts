@@ -10,7 +10,7 @@ import TextAlign from "@tiptap/extension-text-align";
 import Link from "@tiptap/extension-link";
 import { CommentMark, DeletionMark, FontSize, TextCase, InsertionMark, ListTools, PageBreak, ParagraphAttrs, TableRef } from "./basic";
 import { AwImage, Shape } from "./media";
-import { AwTable, AwTableCell, AwTableHeader, AwTableRow, TableLogic } from "./tables";
+import { AwTable, AwTableCell, AwTableHeader, AwTableRow, LinkedColumns, TableLogic, TablePosition } from "./tables";
 import { TrackChanges } from "./review";
 import { Variables } from "./variables";
 import { PasteTools } from "./paste";
@@ -52,6 +52,8 @@ export function buildExtensions() {
     AwTableHeader,
     AwTableCell,
     TableLogic,
+    LinkedColumns,
+    TablePosition,
     TrackChanges,
     Variables,
     PasteTools,

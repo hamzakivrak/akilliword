@@ -3,7 +3,7 @@ import Table from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { TableMap } from "@tiptap/pm/tables";
 import { evaluateFormula, parseNumber, ruleMatches } from "../lib/formula";
@@ -84,6 +84,8 @@ export const AwTable = Table.extend({
       ...(this as any).parent?.(),
       align: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute("data-talign"), renderHTML: (a: any) => (a.align ? { "data-talign": a.align } : {}) },
       indent: { default: null, parseHTML: (el: HTMLElement) => Number(el.getAttribute("data-tindent")) || null, renderHTML: (a: any) => (a.indent ? { "data-tindent": a.indent } : {}) },
+      // sep: bu tablo üstündeki bitişik tablodan AYRILMIŞ (sütunlar birlikte hareket etmez)
+      sep: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-sep") ? true : null), renderHTML: (a: any) => (a.sep ? { "data-sep": "1" } : {}) },
     };
   },
 }).configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
@@ -429,8 +431,13 @@ export function currentTable(state: any): TableInfo | null {
 }
 
 /** Sütun genişliklerini (px) tüm hücrelere uygular. */
-export function applyColWidths(editor: any, widths: (number | null)[] | null) {
-  const info = currentTable(editor.state);
+export function tableAt(state: any, pos: number): TableInfo | null {
+  const node = state.doc.nodeAt(pos);
+  return node && node.type.name === "table" ? { pos, node, start: pos + 1, map: TableMap.get(node) } : null;
+}
+
+export function applyColWidths(editor: any, widths: (number | null)[] | null, tablePos?: number) {
+  const info = tablePos === undefined ? currentTable(editor.state) : tableAt(editor.state, tablePos);
   if (!info) return;
   const tr = editor.state.tr;
   const seen = new Set<number>();
@@ -498,18 +505,35 @@ export function fitToContent(editor: any, maxWidthPx: number) {
   applyColWidths(editor, out);
 }
 
-/** Tüm tablo hücrelerine öznitelik uygular (ör. kenarlık). */
+/** Seçimin değdiği tüm (üst düzey) tablolar; hücre seçimi ya da imleç tek tablodaysa yalnızca o. */
+export function tablesInSelection(state: any): TableInfo[] {
+  const sel: any = state.selection;
+  const out: TableInfo[] = [];
+  if (sel.constructor.name !== "CellSelection" && sel.from !== sel.to) {
+    state.doc.nodesBetween(sel.from, sel.to, (n: any, pos: number) => {
+      if (n.type.name === "table") { out.push({ pos, node: n, start: pos + 1, map: TableMap.get(n) }); return false; }
+      return true;
+    });
+  }
+  if (out.length) return out;
+  const one = currentTable(state);
+  return one ? [one] : [];
+}
+
+/** Tüm tablo hücrelerine (birden çok tablo seçiliyse hepsine) öznitelik uygular. */
 export function setAllCells(editor: any, patch: Record<string, any>) {
-  const info = currentTable(editor.state);
-  if (!info) return;
+  const infos = tablesInSelection(editor.state);
+  if (!infos.length) return;
   const tr = editor.state.tr;
-  info.node.descendants((n: any, off: number) => {
-    if (n.type.name === "tableCell" || n.type.name === "tableHeader") {
-      tr.setNodeMarkup(info.start + off, undefined, { ...n.attrs, ...patch });
-      return false;
-    }
-    return true;
-  });
+  for (const info of infos) {
+    info.node.descendants((n: any, off: number) => {
+      if (n.type.name === "tableCell" || n.type.name === "tableHeader") {
+        tr.setNodeMarkup(info.start + off, undefined, { ...n.attrs, ...patch });
+        return false;
+      }
+      return true;
+    });
+  }
   editor.view.dispatch(tr);
 }
 
@@ -549,4 +573,292 @@ export function alignTableText(editor: any, align: string | null) {
     });
   }
   editor.view.dispatch(tr);
+}
+
+// ---------------- bağlı (alt alta) tablolar ----------------
+
+interface GroupItem { pos: number; node: any }
+
+/** Aynı üst düzeyde, aralarında yalnızca boş paragraf bulunan ve "ayrılmamış" bitişik tablolar. */
+export function linkedGroup(doc: any, tablePos: number): GroupItem[] {
+  const $p = doc.resolve(tablePos);
+  const parent = $p.parent;
+  const items: { pos: number; node: any }[] = [];
+  let pos = $p.start();
+  parent.forEach((child: any) => { items.push({ pos, node: child }); pos += child.nodeSize; });
+  const idx = items.findIndex((i) => i.pos === tablePos);
+  if (idx < 0) return [];
+  const isGap = (n: any) => n.type.name === "paragraph" && n.content.size === 0;
+  const group: GroupItem[] = [items[idx]];
+  let cur = items[idx];
+  for (let j = idx - 1; j >= 0; j--) {
+    const it = items[j];
+    if (isGap(it.node)) continue;
+    if (it.node.type.name === "table" && !cur.node.attrs.sep) { group.unshift(it); cur = it; } else break;
+  }
+  cur = items[idx];
+  for (let j = idx + 1; j < items.length; j++) {
+    const it = items[j];
+    if (isGap(it.node)) continue;
+    if (it.node.type.name === "table" && !it.node.attrs.sep) { group.push(it); cur = it; } else break;
+  }
+  void cur;
+  return group;
+}
+
+/** Tablonun ızgara kenarlarının ekran x konumları (tablo soluna göre, ölçeksiz px). */
+export function gridEdges(view: any, scale: number, info: TableInfo): number[] | null {
+  const { map, start, node } = info;
+  const edges: (number | null)[] = Array.from({ length: map.width + 1 }, () => null);
+  let left: number | null = null;
+  const seen = new Set<number>();
+  for (let i = 0; i < map.map.length; i++) {
+    const off = map.map[i];
+    if (seen.has(off)) continue;
+    seen.add(off);
+    const cell = node.nodeAt(off);
+    const col = i % map.width;
+    const dom = view.nodeDOM(start + off) as HTMLElement | null;
+    if (!cell || !dom || !dom.getBoundingClientRect) continue;
+    const r = dom.getBoundingClientRect();
+    const span = cell.attrs.colspan || 1;
+    if (col === 0) left = r.left;
+    if (edges[col + span] === null) edges[col + span] = r.right;
+  }
+  if (left === null) return null;
+  const out: number[] = [0];
+  for (let c = 1; c <= map.width; c++) {
+    const e = edges[c];
+    if (e === null) return null;
+    out.push((e - left) / scale);
+  }
+  return out;
+}
+
+const widthsFromEdges = (e: number[]) => e.slice(1).map((v, i) => Math.max(36, Math.round(v - e[i])));
+
+/** Tablonun sayfadaki konumu (girinti/ortala/sağa) — NodeView DOM'una node-decoration ile uygulanır. */
+export const TablePosition = Extension.create({
+  name: "awTablePosition",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey("awTablePos"),
+        props: {
+          decorations(state: any) {
+            const decos: Decoration[] = [];
+            state.doc.descendants((n: any, pos: number) => {
+              if (n.type.name !== "table") return true;
+              const a = n.attrs || {};
+              let st = "";
+              if (a.align === "center") st = "width:fit-content;margin-left:auto;margin-right:auto;";
+              else if (a.align === "right") st = "width:fit-content;margin-left:auto;";
+              else if (a.indent) st = `margin-left:${a.indent}px;` + (a.indent > 0 ? `max-width:calc(100% - ${a.indent}px);` : "");
+              if (st) decos.push(Decoration.node(pos, pos + n.nodeSize, { style: st }));
+              return false;
+            });
+            return decos.length ? DecorationSet.create(state.doc, decos) : null;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/** Bir sütun sınırı sürüklendiğinde (Ctrl: tüm sütunları eşitle) bağlı tabloları aynı hizada tutar. */
+export const LinkedColumns = Extension.create({
+  name: "awLinkedColumns",
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    return [
+      new Plugin({
+        key: new PluginKey("awLinkedCols"),
+        props: {
+          handleDOMEvents: {
+            mousedown(view: any, ev: MouseEvent) {
+              if (ev.button !== 0 || !view.dom.classList.contains("resize-cursor")) return false;
+              const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
+              if (!hit) return false;
+              const $h = view.state.doc.resolve(hit.pos);
+              let tpos = -1;
+              for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === "table") { tpos = $h.before(d); break; }
+              if (tpos < 0) return false;
+              const scale = editor.storage.pagination?.layout?.scale || 1;
+              const ctrl = ev.ctrlKey || ev.metaKey;
+              const group = linkedGroup(view.state.doc, tpos);
+              const snap = group.map((g) => ({ pos: g.pos, edges: gridEdges(view, scale, { pos: g.pos, node: g.node, start: g.pos + 1, map: TableMap.get(g.node) }) }));
+              const src = snap.find((x) => x.pos === tpos);
+              if (!src?.edges) return false;
+              const up = () => {
+                document.removeEventListener("mouseup", up, true);
+                setTimeout(() => {
+                  try {
+                    if (ctrl) {
+                      const t = tableAt(editor.state, tpos);
+                      const e1 = t && gridEdges(editor.view, scale, t);
+                      if (t && e1) { const n = t.map.width; applyColWidths(editor, Array.from({ length: n }, () => Math.max(36, e1[n] / n)), tpos); }
+                    }
+                    requestAnimationFrame(() => {
+                      const t = tableAt(editor.state, tpos);
+                      const nw = t && gridEdges(editor.view, scale, t);
+                      const old = src.edges!;
+                      if (!nw || nw.length !== old.length) return;
+                      const d = nw.map((v, i) => v - old[i]);
+                      if (d.every((x) => Math.abs(x) < 1)) return;
+                      for (const u of snap) {
+                        if (u.pos === tpos || !u.edges) continue;
+                        const ne: number[] = [0];
+                        let shift = 0;
+                        for (let i = 1; i < u.edges.length; i++) {
+                          const j = old.findIndex((o, k) => k > 0 && Math.abs(o - u.edges![i]) <= 3);
+                          if (j > 0) shift = d[j];
+                          ne.push(u.edges[i] + shift);
+                        }
+                        const ut = tableAt(editor.state, u.pos);
+                        if (ut) applyColWidths(editor, widthsFromEdges(ne), u.pos);
+                      }
+                    });
+                  } catch { /* yok say */ }
+                }, 30);
+              };
+              document.addEventListener("mouseup", up, true);
+              return false;
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
+
+// ---------------- tablo özellikleri ----------------
+
+/** Seçili satırların (hücre seçimi / imleç) indeksleri. */
+export function selectedRows(state: any, info: TableInfo): number[] {
+  const sel: any = state.selection;
+  const out: number[] = [];
+  let off = 0;
+  info.node.forEach((row: any, o: number, idx: number) => {
+    const a = info.start + o, b = a + row.nodeSize;
+    if (sel.from < b && sel.to >= a) out.push(idx);
+    off += 1;
+  });
+  void off;
+  return out;
+}
+
+export function setRowHeights(editor: any, heightPx: number | null, exact: boolean, all: boolean) {
+  const info = currentTable(editor.state);
+  if (!info) return;
+  const rows = all ? info.node.childCount ? Array.from({ length: info.node.childCount }, (_, i) => i) : [] : selectedRows(editor.state, info);
+  const tr = editor.state.tr;
+  info.node.forEach((row: any, o: number, idx: number) => {
+    if (rows.includes(idx)) tr.setNodeMarkup(info.start + o, undefined, { ...row.attrs, height: heightPx && heightPx > 0 ? Math.round(heightPx) : null, exact: heightPx && exact ? true : null });
+  });
+  editor.view.dispatch(tr);
+}
+
+export function currentColumn(state: any, info: TableInfo): number {
+  const c = cellAncestor(state);
+  if (!c) return 0;
+  return info.map.colCount(c.pos - info.start);
+}
+
+export function currentColWidthsPx(editor: any): number[] | null {
+  const info = currentTable(editor.state);
+  if (!info) return null;
+  const e = gridEdges(editor.view, editor.storage.pagination?.layout?.scale || 1, info);
+  return e ? e.slice(1).map((v, i) => v - e[i]) : null;
+}
+
+export function setOneColumnWidth(editor: any, col: number, px: number) {
+  const w = currentColWidthsPx(editor);
+  if (!w) return;
+  w[col] = Math.max(36, px);
+  applyColWidths(editor, w);
+}
+
+export type BorderPreset = "none" | "all" | "outer" | "inner" | "horizontal" | "vertical";
+export function setBorderPreset(editor: any, preset: BorderPreset, widthPx: number, color: string, scope: "cells" | "table") {
+  const { state } = editor;
+  const infos = scope === "table" ? tablesInSelection(state) : [];
+  const cur = currentTable(state);
+  if (scope === "cells" && cur) infos.push(cur);
+  if (!infos.length) return;
+  const line = `${widthPx}px solid ${color}`;
+  const sel: any = state.selection;
+  const tr = state.tr;
+  for (const info of infos) {
+    let only: Set<number> | null = null;
+    if (scope === "cells") {
+      only = new Set();
+      if (sel.constructor.name === "CellSelection") sel.forEachCell((_c: any, pos: number) => only!.add(pos - info.start));
+      else { const c = cellAncestor(state); if (c) only.add(c.pos - info.start); }
+    }
+    const seen = new Set<number>();
+    for (let i = 0; i < info.map.map.length; i++) {
+      const off = info.map.map[i];
+      if (seen.has(off)) continue;
+      seen.add(off);
+      if (only && !only.has(off)) continue;
+      const cell = info.node.nodeAt(off);
+      if (!cell) continue;
+      const r = info.map.findCell(off);
+      const top = r.top === 0, bottom = r.bottom === info.map.height, left = r.left === 0, right = r.right === info.map.width;
+      const on = (v: boolean) => (v && widthPx > 0 ? line : "none");
+      let b: Record<string, string>;
+      switch (preset) {
+        case "none": b = { top: "none", right: "none", bottom: "none", left: "none" }; break;
+        case "all": b = { top: on(true), right: on(true), bottom: on(true), left: on(true) }; break;
+        case "outer": b = { top: on(top), right: on(right), bottom: on(bottom), left: on(left) }; break;
+        case "inner": b = { top: on(!top), right: on(!right), bottom: on(!bottom), left: on(!left) }; break;
+        case "horizontal": b = { top: on(true), right: "none", bottom: on(true), left: "none" }; break;
+        default: b = { top: "none", right: on(true), bottom: "none", left: on(true) };
+      }
+      tr.setNodeMarkup(info.start + off, undefined, { ...cell.attrs, borders: b, borderWidth: null, borderColor: null });
+    }
+  }
+  editor.view.dispatch(tr);
+}
+
+export function toggleSep(editor: any, below: boolean): boolean | null {
+  const info = currentTable(editor.state);
+  if (!info) return null;
+  let target = info;
+  if (below) {
+    const g = linkedGroup(editor.state.doc, info.pos);
+    const i = g.findIndex((x) => x.pos === info.pos);
+    const nx = g[i + 1];
+    if (!nx) {
+      // zaten ayrılmış olabilir: bir sonraki bitişik tabloyu bul
+      const $p = editor.state.doc.resolve(info.pos);
+      let p = info.pos + info.node.nodeSize, found: TableInfo | null = null;
+      for (let k = $p.index() + 1; k < $p.parent.childCount; k++) {
+        const n = $p.parent.child(k);
+        if (n.type.name === "paragraph" && n.content.size === 0) { p += n.nodeSize; continue; }
+        if (n.type.name === "table") found = { pos: p, node: n, start: p + 1, map: TableMap.get(n) };
+        break;
+      }
+      if (!found) return null;
+      target = found;
+    } else target = { pos: nx.pos, node: nx.node, start: nx.pos + 1, map: TableMap.get(nx.node) };
+  }
+  const tr = editor.state.tr;
+  const nowSep = !target.node.attrs.sep;
+  tr.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, sep: nowSep ? true : null });
+  editor.view.dispatch(tr);
+  return nowSep;
+}
+
+export function selectLinkedTables(editor: any): number {
+  const info = currentTable(editor.state);
+  if (!info) return 0;
+  const g = linkedGroup(editor.state.doc, info.pos);
+  if (g.length < 2) return g.length;
+  const first = g[0], last = g[g.length - 1];
+  const doc = editor.state.doc;
+  const from = Selection.near(doc.resolve(first.pos + 1)).from;
+  const to = Selection.near(doc.resolve(last.pos + last.node.nodeSize - 1), -1).to;
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, from, to)));
+  return g.length;
 }

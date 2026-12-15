@@ -14,6 +14,7 @@ import { buildExtensions } from "../editor/extensions";
 import { legacyToBlocks } from "../editor/regionHtml";
 import { cmToPx } from "../lib/units";
 import StatsDlg from "./StatsDlg";
+import TableProps from "./TableDlg";
 import { headerToKey, readTableFile } from "../lib/tableImport";
 
 export interface DlgProps {
@@ -682,7 +683,7 @@ function Props({ x, close }: DlgProps) {
 }
 
 export default function Dialogs(p: DlgProps) {
-  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, dbEdit: DbDlg, dbStats: StatsDlg, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
+  const M: Record<string, React.FC<DlgProps>> = { pageSetup: PageSetup, region: RegionDlg, regionEdit: RegionEdit, numbering: Numbering, paragraph: ParagraphDlg, listStart: ListStart, tocProps: TocProps, dbEdit: DbDlg, dbStats: StatsDlg, tableProps: TableProps, versions: VersionsDlg, listProps: ListProps, saveStyle: SaveStyle, manageStyles: ManageStyles, link: LinkDlg, variables: VarsDlg, tableRef: TableRefDlg, formula: FormulaDlg, keyword: KeywordDlg, rules: RulesDlg, border: BorderDlg, cellColor: CellColor, find: FindDlg, imageProps: ImageProps, properties: Props };
   const C = M[p.name];
   if (!C || !p.x.ed && p.name !== "pageSetup") return null;
   return <C {...p} />;

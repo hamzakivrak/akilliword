@@ -21,6 +21,7 @@ import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components
 import { Flyout, MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
 import { acceptAll, rejectAll } from "./editor/review";
 import CaseMenuBody from "./components/CaseMenu";
+import TableMenu from "./components/TableMenu";
 import { cycleCase, captureFormat, copiedFormat, pasteFormat, applyPainter, painter, applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
 import { currentTable, setAllCells } from "./editor/tables";
 import { insertImageFile } from "./editor/paste";
@@ -411,7 +412,7 @@ export default function App() {
   // ---- tablo işlemleri ----
   const tableOpsFor = (e: any) => {
     const w = tab ? cmToPx(pageDims(tab.page).w - tab.page.margins.left - tab.page.margins.right) : 600;
-    return tableOps(e, { formula: () => setDlg({ name: "formula" }), keyword: () => setDlg({ name: "keyword" }), rules: () => setDlg({ name: "rules" }), border: () => setDlg({ name: "border" }), color: () => setDlg({ name: "cellColor" }), textWidthPx: w });
+    return tableOps(e, { formula: () => setDlg({ name: "formula" }), keyword: () => setDlg({ name: "keyword" }), rules: () => setDlg({ name: "rules" }), border: () => setDlg({ name: "border" }), color: () => setDlg({ name: "cellColor" }), textWidthPx: w, props: () => setDlg({ name: "tableProps" }) });
   };
 
   // ---- dikte ----
@@ -634,7 +635,7 @@ export default function App() {
       table: currentTable(e.state) ? (
         <>
           <Flyout label="Tablo" open={ctxSub === "table"} onOpen={() => setCtxSub("table")}>
-            <div style={{ maxHeight: "70vh", overflowY: "auto" }}>{tableOpsFor(e).map((o) => <React.Fragment key={o.id}>{o.sep && <Sep />}<MenuItem label={o.label} danger={o.danger} onClick={() => { close(); o.run(); }} /></React.Fragment>)}</div>
+            <div style={{ maxHeight: "70vh", overflowY: "auto" }}><TableMenu ops={tableOpsFor(e)} onDone={close} onProps={() => setDlg({ name: "tableProps" })} /></div>
           </Flyout>
           <Sep />
         </>
@@ -758,7 +759,7 @@ export default function App() {
         );
       })()}
       {ctxMenu && ed && <Popup x={ctxMenu.x} y={ctxMenu.y} onClose={() => setCtxMenu(null)}>{renderCtx()}</Popup>}
-      {tblMenu && ed && <Popup x={tblMenu.x} y={tblMenu.y} onClose={() => setTblMenu(null)}>{tableOpsFor(ed).map((o) => <React.Fragment key={o.id}>{o.sep && <Sep />}<MenuItem label={o.label} danger={o.danger} onClick={() => { setTblMenu(null); o.run(); }} /></React.Fragment>)}</Popup>}
+      {tblMenu && ed && <Popup x={tblMenu.x} y={tblMenu.y} onClose={() => setTblMenu(null)}><TableMenu ops={tableOpsFor(ed)} onDone={() => setTblMenu(null)} onProps={() => setDlg({ name: "tableProps" })} /></Popup>}
 
       {dlg && dlg.name === "settings" && <Settings x={ctx} keys={keys} setKeys={setKeys} close={dlgClose} />}
       {dlg && dlg.name === "manual" && <Manual close={dlgClose} />}
