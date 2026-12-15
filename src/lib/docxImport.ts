@@ -241,6 +241,7 @@ class Importer {
       sup: undefined as boolean | undefined,
       sub: undefined as boolean | undefined,
       vanish: false,
+      caps: undefined as "upper" | "small" | undefined,
     };
     for (const r of rPrs) {
       for (const c of kids(r)) {
@@ -289,6 +290,12 @@ class Importer {
           case "w:vanish":
             props.vanish = isOn(c);
             break;
+          case "w:caps":
+            if (isOn(c)) props.caps = "upper"; else if (props.caps === "upper") props.caps = undefined;
+            break;
+          case "w:smallCaps":
+            if (isOn(c)) props.caps = "small"; else if (props.caps === "small") props.caps = undefined;
+            break;
         }
       }
     }
@@ -303,6 +310,7 @@ class Importer {
     if (props.color) ts.color = props.color;
     if (props.font && props.font !== this.baseFont) ts.fontFamily = props.font;
     if (props.size && props.size !== this.baseSize) ts.fontSize = `${props.size}pt`;
+    if (props.caps) ts.textCase = props.caps;
     if (Object.keys(ts).length) marks.push({ type: "textStyle", attrs: ts });
     const hl = props.highlight || props.shade;
     if (hl) marks.push({ type: "highlight", attrs: { color: hl } });

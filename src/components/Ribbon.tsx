@@ -6,6 +6,7 @@ import { ColorGrid, Dropdown, Ic, MenuItem, Sep } from "./ui";
 import { LIST_STYLES } from "../editor/basic";
 import { SHAPE_LIST, defaultShape, shapeInnerSvg } from "../lib/shapes";
 import ListGallery from "./ListGallery";
+import CaseMenuBody from "./CaseMenu";
 import { copiedFormat, pasteFormat } from "../editor/commands";
 import { applyPreset, captureStyle, painter, startPainter, currentFont, currentSizePt, setFont, setSize, stepSize, withBlockRange, ch } from "../editor/commands";
 import { currentTable, insertTableRC } from "../editor/tables";
@@ -160,6 +161,7 @@ export function renderItem(id: string, x: Ctx): React.ReactNode {
           <ColorGrid allowNone noneLabel="Vurguyu kaldır" onPick={(c) => { c ? ch(e).setHighlight({ color: c }).run() : ch(e).unsetHighlight().run(); close(); }} />
         )} />
       );
+    case "change-case": return <Dropdown key={id} title="Büyük/küçük harf (Shift+F3)" disabled={!has} button={<>Aa ▾</>} render={(close) => <CaseMenuBody e={e} onDone={close} />} />;
     case "format-painter": return <B key={id} t="Biçim boyacısı: önce biçimi alınacak metne tıklayın, sonra bu düğmeye basıp biçimin uygulanacağı metni seçin (Esc: vazgeç)" dis={!has} on={!!painter.preset} onClick={() => { const on = startPainter(e); x.toast(on ? "Biçim alındı — uygulanacak metni seçin" : "Biçim boyacısı kapatıldı"); }}>🖌</B>;
     case "clear-format": return <B key={id} t="Biçimi temizle" dis={!has} onClick={() => withBlockRange(e, () => ch(e).unsetAllMarks().run())}>⌫</B>;
     case "bullet-menu":

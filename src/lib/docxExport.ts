@@ -1,3 +1,4 @@
+import { convertCase } from "./textCase";
 import { nextHeadNumber } from "./headNum";
 import { regionOnPage } from "./regionPages";
 import {
@@ -172,6 +173,8 @@ interface RunStyle {
   shading?: { type: any; fill: string; color: string };
   superScript?: boolean;
   subScript?: boolean;
+  allCaps?: boolean;
+  smallCaps?: boolean;
 }
 
 function styleFromMarks(marks: JNode["marks"], extra?: { bold?: boolean; color?: string; bg?: string }): { style: RunStyle; link?: string; ins?: any; del?: any; comment?: string } {
@@ -208,6 +211,8 @@ function styleFromMarks(marks: JNode["marks"], extra?: { bold?: boolean; color?:
         if (f) s.font = f;
         const pt = toPt(a.fontSize);
         if (pt) s.size = Math.round(pt * 2);
+        if (a.textCase === "upper") s.allCaps = true;
+        else if (a.textCase === "small") s.smallCaps = true;
         break;
       }
       case "highlight": {
@@ -279,6 +284,10 @@ function inlineChildren(nodes: JNode[] | undefined, ctx: Ctx, fx?: CellFx): Para
       continue;
     }
     if (n.type !== "text" || n.text === undefined) continue;
+    { // küçük harf / sözcük başı büyük görünümü Word karşılığı olmadığından metne işlenir
+      const tc = (n.marks || []).find((m) => m.type === "textStyle" && (m.attrs?.textCase === "lower" || m.attrs?.textCase === "title"))?.attrs?.textCase;
+      if (tc) n = { ...n, text: convertCase(n.text, tc as any, { atStart: true }) };
+    }
     const { style, link, ins, del, comment } = styleFromMarks(n.marks, fx);
     if (comment !== openComment) {
       closeComment();

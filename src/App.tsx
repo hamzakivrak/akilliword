@@ -20,7 +20,8 @@ import FileMenu from "./components/FileMenu";
 import { AiPanel, CommentDlg, Manual, ReviewPanel, Settings } from "./components/Panels";
 import { Flyout, MenuItem, Modal, Popup, Sep, useToast } from "./components/ui";
 import { acceptAll, rejectAll } from "./editor/review";
-import { captureFormat, copiedFormat, pasteFormat, applyPainter, painter, applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
+import CaseMenuBody from "./components/CaseMenu";
+import { cycleCase, captureFormat, copiedFormat, pasteFormat, applyPainter, painter, applyPreset, charBeforeEndsSentence, ch, currentFont, currentSizePt, insertDictated, setFont, setSize, tableOps } from "./editor/commands";
 import { currentTable, setAllCells } from "./editor/tables";
 import { insertImageFile } from "./editor/paste";
 
@@ -484,7 +485,7 @@ export default function App() {
   // ---- biçim yapıştır: kopyalarken biçimi hatırla; Ctrl+Alt+V ile uygula ----
   useEffect(() => {
     const cp = () => { if (ed && ed.isFocused) { const f = captureFormat(ed); if (f) copiedFormat.fmt = f; } };
-    const key = (ev: KeyboardEvent) => { if ((ev.ctrlKey || ev.metaKey) && ev.altKey && ev.key.toLowerCase() === "v" && ed && ed.isFocused) { ev.preventDefault(); if (!pasteFormat(ed)) toast("Önce biçimi alınacak metni kopyalayın (Ctrl+C)"); } };
+    const key = (ev: KeyboardEvent) => { if (ev.shiftKey && ev.key === "F3" && ed && ed.isFocused) { ev.preventDefault(); cycleCase(ed); return; } if ((ev.ctrlKey || ev.metaKey) && ev.altKey && ev.key.toLowerCase() === "v" && ed && ed.isFocused) { ev.preventDefault(); if (!pasteFormat(ed)) toast("Önce biçimi alınacak metni kopyalayın (Ctrl+C)"); } };
     document.addEventListener("copy", cp, true); document.addEventListener("cut", cp, true); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("copy", cp, true); document.removeEventListener("cut", cp, true); document.removeEventListener("keydown", key); };
   }, [ed]);
@@ -615,6 +616,9 @@ export default function App() {
             <select className="aw-sel font" value={currentFont(e)} onChange={(ev) => { setFont(e, ev.target.value); close(); }}><option value="">Yazı tipi</option>{cfg.fonts.map((f) => <option key={f}>{f}</option>)}</select>
             <select className="aw-sel size" value={currentSizePt(e)} onChange={(ev) => { setSize(e, ev.target.value); close(); }}><option value="">Boyut</option>{cfg.sizes.map((s) => <option key={s}>{s}</option>)}</select>
           </div>
+          <Flyout label="Büyük/küçük harf (Aa)" open={ctxSub === "case"} onOpen={() => setCtxSub("case")}>
+            <CaseMenuBody e={e} onDone={close} />
+          </Flyout>
           <Sep />
         </>
       ),

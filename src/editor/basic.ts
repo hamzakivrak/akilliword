@@ -37,6 +37,34 @@ export const FontSize = Extension.create({
   },
 });
 
+/** Büyük/küçük harf görünümü (metni değiştirmez): textStyle'a textCase özniteliği. */
+export const TextCase = Extension.create({
+  name: "textCase",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["textStyle"],
+        attributes: {
+          textCase: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.getAttribute("data-case") || null,
+            renderHTML: (a: any) => {
+              if (!a.textCase) return {};
+              const css = a.textCase === "upper" ? "text-transform:uppercase" : a.textCase === "lower" ? "text-transform:lowercase" : a.textCase === "title" ? "text-transform:capitalize" : "font-variant:small-caps";
+              return { "data-case": a.textCase, style: css };
+            },
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    return {
+      setTextCase: (v: string | null) => ({ chain }: any) => (v ? chain().setMark("textStyle", { textCase: v }).run() : chain().setMark("textStyle", { textCase: null }).removeEmptyTextStyle().run()),
+    } as any;
+  },
+});
+
 const num = (v: string | null | undefined): number | null => {
   if (!v) return null;
   const m = String(v).match(/^(-?[\d.]+)\s*(cm|pt|px)?$/i);

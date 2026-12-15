@@ -8,7 +8,7 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import TextAlign from "@tiptap/extension-text-align";
 import Link from "@tiptap/extension-link";
-import { CommentMark, DeletionMark, FontSize, InsertionMark, ListTools, PageBreak, ParagraphAttrs, TableRef } from "./basic";
+import { CommentMark, DeletionMark, FontSize, TextCase, InsertionMark, ListTools, PageBreak, ParagraphAttrs, TableRef } from "./basic";
 import { AwImage, Shape } from "./media";
 import { AwTable, AwTableCell, AwTableHeader, AwTableRow, TableLogic } from "./tables";
 import { TrackChanges } from "./review";
@@ -29,6 +29,7 @@ export function buildExtensions() {
     Color,
     FontFamily,
     FontSize,
+    TextCase,
     Highlight.configure({ multicolor: true }),
     Underline,
     Subscript,

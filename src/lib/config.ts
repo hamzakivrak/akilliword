@@ -131,7 +131,7 @@ export const DEFAULT_CONFIG: FullConfig = {
       label: "Giriş",
       groups: [
         { label: "Pano", items: ["undo", "redo", "paste-mode", "paste-format"] },
-        { label: "Yazı tipi", items: ["font-family", "font-size", "bold", "italic", "underline", "strike", "sup", "sub", "text-color", "highlight", "format-painter", "clear-format"] },
+        { label: "Yazı tipi", items: ["font-family", "font-size", "bold", "italic", "underline", "strike", "sup", "sub", "text-color", "highlight", "change-case", "format-painter", "clear-format"] },
         { label: "Paragraf", items: ["bullet-menu", "number-menu", "outdent", "indent", "align-left", "align-center", "align-right", "align-justify", "line-height"] },
         { label: "Stiller", items: ["styles"] },
         { label: "Düzenleme", items: ["find", "ai"] },

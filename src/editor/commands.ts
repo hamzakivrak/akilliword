@@ -1,5 +1,6 @@
 import { parseTextTable, tableJson } from "../lib/tableJson";
 import type { TextStylePreset } from "../types";
+import { CaseMode, convertCase, detectCase } from "../lib/textCase";
 import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, setAllCells, setTablePosition } from "./tables";
 
 /** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
@@ -255,6 +256,7 @@ export function applyPainter(e: Ed): boolean {
 
 // ---- Biçim yapıştır: kopyalanan metnin biçimini (içeriğini değil) başka metne uygular ----
 export interface CopiedFormat {
+  caseHint?: "upper" | "title";
   marks: { type: string; attrs: any }[];
   block: { type: "paragraph" | "heading"; level?: number; attrs: Record<string, any> };
   list?: { kind: "bullet" | "ordered"; style: string };
@@ -273,7 +275,9 @@ export function captureFormat(e: Ed): CopiedFormat | null {
   if (par.type.name !== "paragraph" && par.type.name !== "heading") return null;
   const attrs: Record<string, any> = {};
   for (const k of BLOCK_ATTRS) if (par.attrs[k] !== undefined && par.attrs[k] !== null) attrs[k] = par.attrs[k];
+  const copiedText = empty ? "" : state.doc.textBetween(from, to, " ", " ");
   const fmt: CopiedFormat = {
+    caseHint: copiedText ? detectCase(copiedText) || undefined : undefined,
     marks: marks.filter((m) => !SKIP_MARKS.has(m.type.name)).map((m) => ({ type: m.type.name, attrs: { ...m.attrs } })),
     block: { type: par.type.name as any, level: par.type.name === "heading" ? par.attrs.level : undefined, attrs },
   };
@@ -308,8 +312,50 @@ export function pasteFormat(e: Ed): boolean {
     return true;
   });
   view.dispatch(tr);
+  // yazılı büyük/küçük harf örüntüsü (TÜMÜ BÜYÜK, Sözcük Başları Büyük) hedef metne de uygulanır
+  if (f.caseHint) { const ss = e.state.selection; const sv = { from: ss.from, to: ss.to }; if (ss.from === ss.to) e.chain().setTextSelection({ from, to }).run(); changeCase(e, f.caseHint); if (sv.from === sv.to) e.chain().setTextSelection(sv.from).run(); }
   // liste biçimi
   if (f.list) e.chain().focus().setListStyle(f.list.style, f.list.kind).run();
   else if (e.isActive("listItem")) e.chain().focus().liftListItem("listItem").run();
   return true;
+}
+
+/** Seçili metnin (seçim yoksa imlecin bulunduğu sözcüğün) harf düzenini değiştirir; biçimler korunur. */
+export function changeCase(e: Ed, mode: CaseMode): boolean {
+  const { state, view } = e;
+  let { from, to } = state.selection;
+  if (from === to) {
+    const $f = state.selection.$from;
+    const t = $f.parent.textBetween(0, $f.parent.content.size, "\n", "\ufffc");
+    let a = $f.parentOffset, b = $f.parentOffset;
+    while (a > 0 && /[\p{L}\p{N}'’]/u.test(t[a - 1])) a--;
+    while (b < t.length && /[\p{L}\p{N}'’]/u.test(t[b])) b++;
+    if (a === b) return false;
+    from = $f.start() + a; to = $f.start() + b;
+  }
+  const parts: { pos: number; node: any }[] = [];
+  state.doc.nodesBetween(from, to, (n: any, pos: number) => { if (n.isText) parts.push({ pos, node: n }); return true; });
+  const st = { atStart: true };
+  if (mode === "sentence") {
+    // başlangıç: aralıktan önceki metin cümle sonu mu?
+    const before = state.doc.textBetween(Math.max(0, from - 40), from, " ", " ");
+    st.atStart = !before.trim() || /[.!?…]\s*$/.test(before) || state.doc.resolve(from).parentOffset === 0;
+  }
+  const tr = state.tr;
+  const edits = parts.map(({ pos, node }) => {
+    const a = Math.max(from, pos), b = Math.min(to, pos + node.nodeSize);
+    const old = node.text.slice(a - pos, b - pos);
+    return { a, b, node, text: convertCase(old, mode, st) };
+  });
+  for (let i = edits.length - 1; i >= 0; i--) { const x = edits[i]; tr.replaceWith(x.a, x.b, state.schema.text(x.text, x.node.marks)); }
+  view.dispatch(tr);
+  return true;
+}
+/** Shift+F3: büyük → küçük → sözcük başları büyük → büyük… */
+export function cycleCase(e: Ed): boolean {
+  const { from, to } = e.state.selection;
+  const t = from === to ? "" : e.state.doc.textBetween(from, to, " ", " ");
+  const d = t ? detectCase(t) : null;
+  const isLower = !!t && !/\p{Lu}/u.test(t);
+  return changeCase(e, d === "upper" ? "lower" : isLower ? "title" : d === "title" ? "upper" : "upper");
 }
