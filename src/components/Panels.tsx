@@ -1,6 +1,8 @@
 import { applyPlan, AgentPlan, buildAgentPrompt, describeOp, parsePlan } from "../lib/agent";
 import { cmToPx, pageDims } from "../lib/units";
 import React, { useMemo, useState } from "react";
+const ls = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lset = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* yok say */ } };
 import type { Ctx } from "./ctx";
 import type { ApiKeyEntry, ReviewComment, ThemeMode } from "../types";
 import { Field, Modal, NumberIn } from "./ui";
@@ -250,6 +252,8 @@ export function Settings({ x, keys, setKeys, close }: { x: Ctx; keys: ApiKeyEntr
         <>
           <Field label="Dil"><select className="aw-in" value={c.dictationLang} onChange={(e) => x.setCfg({ dictationLang: e.target.value })}><option value="tr-TR">Türkçe</option><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option></select></Field>
           <Field label="Motor"><select className="aw-in" value={(c as any).dictationEngine || "web"} onChange={(e) => x.setCfg({ dictationEngine: e.target.value } as any)}><option value="web">Tarayıcı konuşma tanıma (Chrome/Edge/Android)</option><option value="gemini">Gemini ses → metin (Windows uygulaması dahil her yerde çalışır; Gemini anahtarı gerekir)</option></select></Field>
+          <label className="aw-chk"><input type="checkbox" defaultChecked={ls("aw.autoCap") !== "0"} onChange={(e) => lset("aw.autoCap", e.target.checked ? "1" : "0")} /> Nokta/soru/ünlemden sonra cümle başını otomatik büyüt (Geri tuşu hemen geri alır)</label>
+          <label className="aw-chk"><input type="checkbox" defaultChecked={ls("aw.dictAi") === "1"} onChange={(e) => lset("aw.dictAi", e.target.checked ? "1" : "0")} /> Dikteyi yapay zekayla düzelt (dilbilgisi + noktalama; anahtar yoksa ham metin yazılır)</label>
           <div className="aw-note">Noktalama komutları: “nokta”, “virgül”, “soru işareti”, “yeni satır”, “yeni paragraf”, “iki nokta”, “noktalı virgül”, “ünlem”. Windows masaüstü uygulamasında tarayıcı tanıma çalışmazsa Gemini motorunu seçin.</div>
         </>
       )}

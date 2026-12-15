@@ -2,6 +2,8 @@ import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 
 /** Yazı boyutu (textStyle işaretine eklenir). */
+const autoCapKey = new PluginKey("awAutoCap");
+
 export const FontSize = Extension.create({
   name: "fontSize",
   addOptions() {
@@ -273,6 +275,39 @@ export const ListTools = Extension.create({
   addProseMirrorPlugins() {
     const editor = this.editor;
     return [
+      // cümle başı otomatik büyük harf (Geri tuşu hemen sonrasında küçüğe döndürür)
+      new Plugin({
+        key: autoCapKey,
+        state: { init: () => null as any, apply(tr: any, v: any) { const m = tr.getMeta(autoCapKey); if (m !== undefined) return m; return tr.docChanged || tr.selectionSet ? (v && tr.mapping.map(v.pos) === tr.selection.from ? { ...v, pos: tr.mapping.map(v.pos) } : null) : v; } },
+        props: {
+          handleKeyDown(view: any, ev: KeyboardEvent) {
+            if (ev.key !== "Backspace") return false;
+            const st = autoCapKey.getState(view.state);
+            if (!st || view.state.selection.from !== st.pos || !view.state.selection.empty) return false;
+            view.dispatch(view.state.tr.insertText(st.orig, st.pos - st.orig.length, st.pos).setMeta(autoCapKey, null));
+            return true;
+          },
+          handleTextInput(view: any, from: number, to: number, text: string) {
+            try { if (localStorage.getItem("aw.autoCap") === "0") return false; } catch { /* yok say */ }
+            if (text.length !== 1 || !/\p{Ll}/u.test(text)) return false;
+            const { state } = view;
+            const $from = state.doc.resolve(from);
+            if (!$from.parent.isTextblock || $from.parent.type.name === "codeBlock") return false;
+            const before = $from.parent.textBetween(0, $from.parentOffset);
+            const m = before.match(/(\S+?)([.!?…])\s+$/u);
+            if (!m) return false;
+            const word = m[1].replace(/^[("'“‘\[]+/, "");
+            if (!word || /\d/.test(word) || word.length < 2 && !/^[\p{Lu}]$/u.test(word)) return false;
+            if (word.length === 1) return false;
+            if (m[2] === "." && /^(vb|vs|örn|bkz|sn|dr|no|prof|doç|yrd|av|müh|mah|cad|sok|tel|sf|ör|vd|yy|age|etc|mr|mrs|ms|fig)$/iu.test(word)) return false;
+            const up = text === "i" ? "İ" : text.toLocaleUpperCase("tr");
+            if (up === text) return false;
+            const tr = state.tr.insertText(up, from, to).setMeta(autoCapKey, { pos: from + 1, orig: text });
+            view.dispatch(tr);
+            return true;
+          },
+        },
+      }),
       // "1." "a)" "A." "i." "IV)" yazıp boşluk bırakınca otomatik numaralı liste
       new Plugin({
         key: new PluginKey("awAutoList"),

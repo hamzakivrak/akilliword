@@ -5,6 +5,7 @@ import { applyTheme, fetchRemoteConfig, FullConfig, loadConfig, mergeConfig, sav
 import { isTauri, kvDel, kvGet, kvSet, ls, secureGet, secureSet } from "./lib/storage";
 import { docxBytes, formatOfName, htmlDocument, jsonToMarkdown, openedToDoc, pickFiles, readDroppedFiles, saveBytes, SAVE_TYPES, stripExt, textBytes } from "./lib/fileio";
 import { startDictation } from "./lib/dictation";
+import { callAi } from "./lib/ai";
 import { dbToCsv, dbToJson, readDbFile, replaceInDoc } from "./lib/dbStore";
 import { headerToKey } from "./lib/tableImport";
 import { cmToPx, pageDims, PX_PER_CM } from "./lib/units";
@@ -419,7 +420,14 @@ export default function App() {
     stopDict.current = startDictation(
       { lang: cfg.dictationLang, engine: ((cfg as any).dictationEngine || "web") as any, keys, models: cfg.aiModels, prevEndsSentence: () => charBeforeEndsSentence(target) },
       {
-        onText: (t) => insertDictated(target, t),
+        onText: (t) => {
+          let useAi = false;
+          try { useAi = localStorage.getItem("aw.dictAi") === "1" && keys.some((k: any) => k.active && k.key); } catch { /* yok say */ }
+          if (!useAi || t.trim().length < 4) return insertDictated(target, t);
+          const prevEnds = charBeforeEndsSentence(target);
+          void callAi(keys, cfg.aiModels, "Aşağıdaki sesli dikte metnini yalnızca Türkçe dilbilgisi, yazım ve noktalama açısından düzelt. Anlamı değiştirme, ekleme yapma, açıklama yazma; sadece düzeltilmiş metni döndür." + (prevEnds ? " Metin yeni bir cümle başlıyor." : " Metin önceki cümlenin devamı olabilir; gerekmedikçe büyük harfle başlatma.") + "\n\nMetin: " + t)
+            .then((r) => insertDictated(target, r || t), () => insertDictated(target, t));
+        },
         onInterim: (t) => setDictStatus("Dinleniyor… " + t),
         onState: (s) => setDictStatus(s === "idle" ? "" : s === "processing" ? "Metne çevriliyor…" : "Dinleniyor… konuşun"),
         onError: (m) => { toast(m, 6000); stopDict.current?.(); stopDict.current = null; setDictStatus(""); },
@@ -675,6 +683,7 @@ export default function App() {
         </div>
         <DbNav x={ctx} compact />
         <div className="aw-topbtns">
+          <button title="Sesli dikte (Ctrl+Alt+D) — konuşarak yazın" className={dictStatus ? "aw-mic on" : "aw-mic"} onClick={() => act("dictation")}>🎤</button>
           <button title="Kaydet (Ctrl+S)" onClick={() => act("save")}>💾</button>
           <button title="Yazdır (Ctrl+P)" onClick={() => act("print")}>🖨</button>
           <button title="Ayarlar" onClick={() => act("settings")}>⚙</button>

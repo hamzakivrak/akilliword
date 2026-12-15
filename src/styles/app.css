@@ -377,3 +377,7 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 .aw-dbgrid th input { font-weight: 700; }
 .aw-dbgrid button { background: none; border: 0; cursor: pointer; padding: 2px 4px; color: inherit; }
 .aw-dbgrid tr.sel td { background: var(--accent-soft); }
+
+.aw-topbtns .aw-mic { font-size: 18px; min-width: 40px; min-height: 34px; }
+.aw-topbtns .aw-mic.on { background: #dc2626; color: #fff; border-radius: 6px; animation: awpulse 1.2s infinite; }
+@keyframes awpulse { 50% { opacity: .6; } }
