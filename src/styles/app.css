@@ -486,3 +486,6 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 .aw-vruler .vhd { position: absolute; left: 0; width: 18px; height: 7px; margin-top: -3px; cursor: ns-resize; background: #e08a00; clip-path: polygon(0 0, 100% 50%, 0 100%); opacity: .9; }
 .aw-vruler .vrow { position: absolute; left: 3px; right: 3px; height: 5px; margin-top: -2px; cursor: ns-resize; background: #1f78ff; border-radius: 2px; opacity: .85; }
 .aw-ruler .tcm { position: absolute; top: 3px; height: 16px; width: 5px; margin-left: -2px; cursor: ew-resize; background: #1f78ff; border-radius: 2px; opacity: .85; z-index: 3; }
+
+/* ilk sayfa üst bilgisi diğerlerinden yüksekse yalnız ilk bloğu aşağı iter */
+.aw-editor .ProseMirror > :first-child { margin-top: var(--aw-first-extra, 0px) !important; }

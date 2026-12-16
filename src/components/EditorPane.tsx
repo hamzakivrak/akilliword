@@ -187,7 +187,7 @@ export default function EditorPane(props: PaneProps) {
   useEffect(() => { zoomMem[props.tab.id] = zoom; }, [zoom, props.tab.id]);
   const [box, setBox] = useState({ w: 800, sl: 0, st: 0 });
   const [pages, setPages] = useState(1);
-  const [hdrH, setHdrH] = useState({ top: 0, bottom: 0 });
+  const [hdrH, setHdrH] = useState({ top: 0, first: 0, bottom: 0 });
   const [stats, setStats] = useState({ words: 0, chars: 0 });
   const [popup, setPopup] = useState<PopupState | null>(null);
   const [float, setFloat] = useState<{ x: number; y: number } | null>(null);
@@ -205,8 +205,10 @@ export default function EditorPane(props: PaneProps) {
   const H = Math.round(cmToPx(dims.h));
   const mL = cmToPx(page.margins.left);
   const mR = cmToPx(page.margins.right);
-  const mT = page.exactTop ? cmToPx(page.margins.top) : Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top + 8 : 0);
-  const mB = page.exactBottom ? cmToPx(page.margins.bottom) : Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom + 8 : 0);
+  const mT = page.exactTop ? cmToPx(page.margins.top) : Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top : 0);
+  const mB = page.exactBottom ? cmToPx(page.margins.bottom) : Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom : 0);
+  // ilk sayfanın üst bilgisi daha yüksekse yalnız 1. sayfanın içeriği o kadar aşağıdan başlar
+  const firstExtra = !page.exactTop && page.differentFirstPage && pages > 1 && hdrH.first > 0 ? Math.max(0, Math.round(cmToPx(page.headerDistance) + hdrH.first - mT)) : 0;
   const contentH = Math.max(100, H - mT - mB);
   const stride = H + GAP;
   const scale = zoom === "fit" ? Math.max(0.3, Math.min(1.25, (box.w - 24) / W)) : zoom;
@@ -339,9 +341,11 @@ export default function EditorPane(props: PaneProps) {
   // ---- üst/alt bilgi yüksekliği (kenar boşluğu otomatik büyür)
   useLayoutEffect(() => {
     const h = (k: string) => regionEls.current[k]?.offsetHeight || 0;
-    const top = Math.max(h("h0"), h("h1"));
+    // Word gibi: 2. sayfa ve sonrası kendi (varsayılan) üst bilgisine göre; ilk sayfa farklıysa fazlalık yalnız 1. sayfaya eklenir
+    const first = h("h0");
+    const top = page.differentFirstPage && pages > 1 ? h("h1") : Math.max(first, h("h1"));
     const bot = Math.max(h("f0"), h("f1"));
-    setHdrH((c) => (Math.abs(c.top - top) > 1 || Math.abs(c.bottom - bot) > 1 ? { top, bottom: bot } : c));
+    setHdrH((c) => (Math.abs(c.top - top) > 1 || Math.abs(c.first - first) > 1 || Math.abs(c.bottom - bot) > 1 ? { top, first, bottom: bot } : c));
   });
 
   // ---- yüzen çubuk + tablo köşesi + belge fontu
@@ -457,6 +461,7 @@ export default function EditorPane(props: PaneProps) {
 
   const fontStyle = {
     "--pt": mT + "px",
+    "--aw-first-extra": firstExtra + "px",
     "--pb": mB + "px",
     "--pl": mL + "px",
     "--pr": mR + "px",
