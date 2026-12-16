@@ -625,6 +625,8 @@ class Importer {
   }
 
   textWidthPx = 0;
+  sectTypes: string[] = [];
+  sectIdx = 0;
   async tbl(t: XNode, rels: Rels, base: string): Promise<JNode> {
     const grid = kids(kid(t, "w:tblGrid"), "w:gridCol").map((g) => parseInt(W(g, "w") || "0", 10) / 15);
     {
@@ -635,7 +637,7 @@ class Importer {
       const total = grid.reduce((a, b) => a + b, 0);
       const ind0 = parseInt(W(kid(pr0, "w:tblInd"), "w") || "0", 10) / 15;
       const avail = this.textWidthPx - Math.max(0, ind0);
-      if (!fixed && (!wType || wType === "auto") && this.textWidthPx > 0 && total > avail * 1.015 && avail > 100) {
+      if (!fixed && this.textWidthPx > 0 && total > avail * 1.015 && avail > 100) {
         const f = avail / total;
         for (let i = 0; i < grid.length; i++) grid[i] = Math.max(12, grid[i] * f);
       }
@@ -857,8 +859,14 @@ class Importer {
           } else out.push(node);
         }
         if (r.lastPageBreak && !split) pendingBreak = false;
+        // paragraf düzeyinde bölüm sonu: sonraki bölüm 'continuous' değilse yeni sayfa
+        if (path(el, "w:pPr/w:sectPr")) {
+          const nt = this.sectTypes[++this.sectIdx] || "nextPage";
+          if (nt !== "continuous") pendingBreak = true;
+        }
       } else if (el.name === "w:tbl") {
         flushList();
+        if (pendingBreak) { addBreak(); pendingBreak = false; }
         out.push(await this.tbl(el, rels, base));
       } else if (el.name === "w:sdt") {
         const c = kid(el, "w:sdtContent");
@@ -1072,6 +1080,12 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       const w0 = W(sz0, "orient") === "landscape" ? Math.max(pw, ph) : Math.min(pw, ph);
       imp.textWidthPx = (w0 - parseInt(W(mr0, "left") || "1417", 10) - parseInt(W(mr0, "right") || "1417", 10)) / 15;
     }
+  }
+  {
+    const ss: XNode[] = [];
+    for (const p of kids(body, "w:p")) { const sp = path(p, "w:pPr/w:sectPr"); if (sp) ss.push(sp); }
+    for (const bs of kids(body, "w:sectPr")) ss.push(bs);
+    imp.sectTypes = ss.map((x) => W(kid(x, "w:type"), "val") || "nextPage");
   }
   const content = await imp.blocks(body, imp.rels, "word/document.xml");
 
