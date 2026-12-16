@@ -1182,6 +1182,11 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
         }
       }
     }
+    if (page.differentFirstPage && firstFooterRegion) {
+      const ff0 = firstFooterRegion;
+      const empty = !(ff0.left || ff0.center || ff0.right || ff0.image || ff0.title || ff0.subtitle || (ff0.blocks && ff0.blocks.length));
+      if (empty) page.firstFooterEmpty = true;
+    }
     if (pn.show && page.differentFirstPage && firstFooterRegion) {
       const ff = firstFooterRegion;
       if (!hasNum(ff.left + ff.center + ff.right)) pn.excludeFirst = true;

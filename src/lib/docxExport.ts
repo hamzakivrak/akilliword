@@ -847,7 +847,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
   if (titlePage) {
     const hFirst = firstTitle ? await makeHeader(page.firstHeader, !n.excludeFirst) : n.excludeFirst && regionOnPage(page.header, 1) ? await makeHeader(page.header, false) : pick(hReg, page.header, 1, emptyH);
     if (hFirst) headers.first = hFirst;
-    const fFirst = n.excludeFirst && regionOnPage(page.footer, 1) ? await makeFooter(page.footer, false) : pick(fReg, page.footer, 1, emptyF);
+    const fFirst = page.firstFooterEmpty ? emptyF() : n.excludeFirst && regionOnPage(page.footer, 1) ? await makeFooter(page.footer, false) : pick(fReg, page.footer, 1, emptyF);
     if (fFirst) footers.first = fFirst;
   }
 

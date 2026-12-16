@@ -37,6 +37,9 @@ export interface PaneProps {
 
 const GAP = 24;
 
+// sekmeler arası geçişte yakınlaştırma düzeyi korunur
+const zoomMem: Record<string, number | "fit"> = {};
+
 function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, onClick, kind }: { region: Region; pageNo: number; total: number; title: string; numLabel: string | null; numCol: "left" | "center" | "right" | null; innerRef?: (el: HTMLDivElement | null) => void; onClick: () => void; kind: string }) {
   const t = (s: string) => expandTokens(s || "", pageNo, total, title);
   const col = (c: "left" | "center" | "right") => {
@@ -178,7 +181,8 @@ export default function EditorPane(props: PaneProps) {
   const page = tab.page;
   const scrollRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState<number | "fit">("fit");
+  const [zoom, setZoom] = useState<number | "fit">(() => zoomMem[props.tab.id] ?? "fit");
+  useEffect(() => { zoomMem[props.tab.id] = zoom; }, [zoom, props.tab.id]);
   const [box, setBox] = useState({ w: 800, sl: 0 });
   const [pages, setPages] = useState(1);
   const [hdrH, setHdrH] = useState({ top: 0, bottom: 0 });
@@ -427,7 +431,7 @@ export default function EditorPane(props: PaneProps) {
               <InlineRegion scale={scale} region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
                 onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion("footer"); }} />
-            ) : !regionOnPage(page.footer, n) ? null : (
+            ) : !regionOnPage(page.footer, n) || (n === 1 && page.differentFirstPage && page.firstFooterEmpty) ? null : (
             <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => setEditing({ kind: "footer", sheet: i })} />
             )}
           </div>
