@@ -13,6 +13,7 @@ import { regionOnPage } from "../lib/regionPages";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
 import { installTouch } from "../editor/touch";
+import { VRuler, ColMarks, tableGeom } from "./Rulers";
 
 export interface PaneProps {
   tab: DocTab;
@@ -96,7 +97,7 @@ function MarginHandle({ y, label, onDrag }: { y: number; label: string; onDrag: 
   );
 }
 
-function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab; ed: any; scale: number; left: number; scrollLeft: number; onPage: PaneProps["onPage"]; wpx: number }) {
+function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx, geom }: { tab: DocTab; ed: any; scale: number; left: number; scrollLeft: number; onPage: PaneProps["onPage"]; wpx: number; geom: any }) {
   const p = tab.page;
   const d = pageDims(p);
   const ticks: React.ReactNode[] = [];
@@ -167,6 +168,7 @@ function Ruler({ tab, ed, scale, left, scrollLeft, onPage, wpx }: { tab: DocTab;
         <div className="zone" style={{ left: 0, width: p.margins.left * PX_PER_CM }} />
         <div className="zone" style={{ right: 0, width: p.margins.right * PX_PER_CM }} />
         {ticks}
+        <ColMarks ed={ed} scale={scale} geom={geom} />
         <span className="mh" style={{ left: p.margins.left * PX_PER_CM }} onPointerDown={startDrag("left")} />
         <span className="mh" style={{ left: wpx - p.margins.right * PX_PER_CM }} onPointerDown={startDrag("right")} />
         {par && <span className="ind fl" title="İlk satır girintisi (sürükleyin)" style={{ left: (p.margins.left + cellOff + ind + fl) * PX_PER_CM }} onPointerDown={dragInd("first")} />}
@@ -183,7 +185,7 @@ export default function EditorPane(props: PaneProps) {
   const areaRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<number | "fit">(() => zoomMem[props.tab.id] ?? "fit");
   useEffect(() => { zoomMem[props.tab.id] = zoom; }, [zoom, props.tab.id]);
-  const [box, setBox] = useState({ w: 800, sl: 0 });
+  const [box, setBox] = useState({ w: 800, sl: 0, st: 0 });
   const [pages, setPages] = useState(1);
   const [hdrH, setHdrH] = useState({ top: 0, bottom: 0 });
   const [stats, setStats] = useState({ words: 0, chars: 0 });
@@ -369,12 +371,23 @@ export default function EditorPane(props: PaneProps) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const on = () => setBox((b) => ({ ...b, sl: el.scrollLeft }));
+    const on = () => setBox((b) => ({ ...b, sl: el.scrollLeft, st: el.scrollTop }));
     el.addEventListener("scroll", on, { passive: true });
     return () => el.removeEventListener("scroll", on);
   }, []);
 
   const total = pages;
+  // imlecin bulunduğu sayfa (dikey cetvel o sayfayı gösterir) ve tablo geometrisi
+  let curPage = 0;
+  try {
+    if (editor && !editor.isDestroyed && areaRef.current) {
+      const c = editor.view.coordsAtPos(editor.state.selection.from);
+      const ar = areaRef.current.getBoundingClientRect();
+      curPage = Math.max(0, Math.min(pages - 1, Math.floor((c.top - ar.top) / scale / stride)));
+    }
+  } catch { curPage = 0; }
+  const geom = cfg.showRuler ? tableGeom(editor, scale, areaRef.current, curPage, stride) : null;
+  const hdAcc = useRef(0);
   const titleNoExt = tab.title.replace(/\.[^.]+$/, "");
   const stageW = W * scale;
   const stageH = (pages * stride - GAP) * scale;
@@ -455,8 +468,11 @@ export default function EditorPane(props: PaneProps) {
 
   return (
     <div className={"aw-pane" + (props.focused ? " focus" : "")} onMouseDownCapture={props.onFocus} onTouchStartCapture={props.onFocus}>
-      {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
-      <div className="aw-scroll" ref={scrollRef}>
+      {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} geom={geom} />}
+      {cfg.showRuler && <VRuler ed={editor} scale={scale} scrollTop={box.st} pageTop={16 + curPage * stride} H={H} mT={mT} mB={mB} headerDist={cmToPx(page.headerDistance)} geom={geom}
+        onMargin={(side, dy) => marginDrag(side, dy)}
+        onHeaderDist={(dy) => { hdAcc.current += dy / scale / PX_PER_CM; const v = Math.max(0, Math.round((pageRef.current.headerDistance + hdAcc.current) * 100) / 100); if (Math.abs(v - pageRef.current.headerDistance) >= 0.01) { hdAcc.current = 0; props.onPage(tab.id, { headerDistance: v }); } }} />}
+      <div className={"aw-scroll" + (cfg.showRuler ? " withv" : "")} ref={scrollRef}>
         <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
           <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})`, ["--bf" as any]: `"${tab.baseFont}", serif` }}
                onDoubleClick={(ev) => {

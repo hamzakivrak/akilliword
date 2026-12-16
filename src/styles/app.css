@@ -473,3 +473,16 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 .aw-exitlist { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; }
 .aw-exitlist label { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; }
 .aw-exitlist .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+/* dikey cetvel */
+.aw-scroll.withv { margin-left: 18px; }
+.aw-vruler { position: absolute; left: 0; top: 22px; bottom: 0; width: 18px; overflow: hidden; background: var(--panel); border-right: 1px solid var(--border); z-index: 6; user-select: none; }
+.aw-vruler .vinner { position: absolute; left: 0; top: 0; width: 18px; transform-origin: top left; }
+.aw-vruler .vzone { position: absolute; left: 0; right: 0; background: var(--border); opacity: .55; }
+.aw-vruler .vtick { position: absolute; right: 0; height: 1px; width: 5px; background: var(--muted); }
+.aw-vruler .vtick.m { width: 9px; }
+.aw-vruler .vnum { position: absolute; left: 1px; font-size: 8px; color: var(--muted); transform: translateY(-50%); }
+.aw-vruler .vmh { position: absolute; left: 0; right: 0; height: 8px; margin-top: -4px; cursor: ns-resize; background: var(--accent); opacity: .65; }
+.aw-vruler .vhd { position: absolute; left: 0; width: 18px; height: 7px; margin-top: -3px; cursor: ns-resize; background: #e08a00; clip-path: polygon(0 0, 100% 50%, 0 100%); opacity: .9; }
+.aw-vruler .vrow { position: absolute; left: 3px; right: 3px; height: 5px; margin-top: -2px; cursor: ns-resize; background: #1f78ff; border-radius: 2px; opacity: .85; }
+.aw-ruler .tcm { position: absolute; top: 3px; height: 16px; width: 5px; margin-left: -2px; cursor: ew-resize; background: #1f78ff; border-radius: 2px; opacity: .85; z-index: 3; }
