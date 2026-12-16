@@ -1,7 +1,7 @@
 import { parseTextTable, tableJson } from "../lib/tableJson";
 import type { TextStylePreset } from "../types";
 import { CaseMode, convertCase, detectCase } from "../lib/textCase";
-import { activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, selectLinkedTables, setAllCells, setTablePosition, toggleSep } from "./tables";
+import { insertParaAroundTable, splitTableHere, activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, selectLinkedTables, setAllCells, setTablePosition, toggleSep } from "./tables";
 
 /** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
 export type Ed = any;
@@ -208,6 +208,8 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
     { id: "header", label: "Başlık satırı aç/kapat", run: () => c().toggleHeaderRow().run() },
     { id: "bg", label: "Hücre rengi…", run: ask.color, sep: true },
     { id: "border", label: "Kenarlık…", run: ask.border },
+    { id: "bordersOn", label: "Kenarlıkları göster", run: () => setAllCells(e, { borderWidth: 1, borders: null }) },
+    { id: "bordersOff", label: "Kenarlıkları gizle", run: () => setAllCells(e, { borderWidth: 0, borders: null }) },
     { id: "vtop", label: "Dikey hizala: üst", run: () => c().setCellAttribute("vAlign", "top").run() },
     { id: "vmid", label: "Dikey hizala: orta", run: () => c().setCellAttribute("vAlign", "middle").run() },
     { id: "vbot", label: "Dikey hizala: alt", run: () => c().setCellAttribute("vAlign", "bottom").run() },
@@ -228,6 +230,9 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
     { id: "props", label: "Tablo özellikleri…", run: () => ask.props?.(), sep: true },
     { id: "sepUp", label: "Üstündeki tablodan ayır / bağla", run: () => void toggleSep(e, false) },
     { id: "sepDown", label: "Alttaki tablodan ayır / bağla", run: () => void toggleSep(e, true) },
+    { id: "splitHere", label: "Tabloyu buradan ikiye böl (Ctrl+Shift+Enter)", run: () => void splitTableHere(e) },
+    { id: "paraBefore", label: "Tablonun üstüne paragraf ekle", run: () => void insertParaAroundTable(e, false) },
+    { id: "paraAfter", label: "Tablonun altına paragraf ekle", run: () => void insertParaAroundTable(e, true) },
     { id: "selLinked", label: "Bağlı tabloların hepsini seç", run: () => void selectLinkedTables(e) },
     { id: "delTable", label: "Tabloyu sil", run: () => c().deleteTable().run(), danger: true, sep: true },
   ];

@@ -442,3 +442,11 @@ body.aw-painting .ProseMirror { cursor: copy; }
 /* dokunmatik: çift dokunuşla yakınlaştırma yok; editörde uzun basış seçim içindir */
 html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 .ProseMirror { -webkit-touch-callout: none; }
+
+.aw-splash { position: fixed; inset: 0; z-index: 99999; background: #020b1c; display: flex; align-items: center; justify-content: center; transition: opacity .45s; cursor: pointer; }
+.aw-splash.out { opacity: 0; pointer-events: none; }
+.aw-splash video { width: 100%; height: 100%; object-fit: cover; }
+.aw-splash .skip { position: absolute; right: 18px; bottom: 18px; background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); border-radius: 18px; padding: 6px 14px; backdrop-filter: blur(6px); }
+
+.aw-qat { display: inline-flex; gap: 0; margin-right: 6px; border-right: 1px solid var(--border); padding-right: 4px; }
+.aw-qat .aw-rtab { font-size: 17px; padding: 2px 9px; }

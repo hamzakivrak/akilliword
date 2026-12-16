@@ -133,22 +133,56 @@ export const TableLogic = Extension.create({
   addStorage() {
     return { rules: [] as CondRule[], keywords: [] as { key: string; text: string }[] };
   },
+  addKeyboardShortcuts() {
+    return {
+      "Mod-Shift-Enter": () => splitTableHere(this.editor),
+      // ilk hücrenin başında Enter: tablonun üstüne paragraf aç (tablo belge başında/başka tablonun altında kalmışsa yeniden ayrılabilsin)
+      Enter: () => {
+        const { state } = this.editor;
+        const sel = state.selection;
+        if (!sel.empty || sel.$from.parentOffset !== 0) return false;
+        const info = currentTable(state);
+        if (!info) return false;
+        const $f = sel.$from;
+        if ($f.parent.type.name !== "paragraph") return false;
+        const cellStart = info.start + 1; // 1. satırın içi
+        if ($f.before() !== cellStart + 1) return false; // hücre içindeki ilk paragraf
+        const prev = state.doc.resolve(info.pos).nodeBefore;
+        if (prev && prev.type.name !== "table") return false;
+        this.editor.view.dispatch(state.tr.insert(info.pos, state.schema.nodes.paragraph.create()));
+        return true;
+      },
+    };
+  },
   addProseMirrorPlugins() {
     const ext = this;
     const rowKey = new PluginKey("awRowResize");
     const EDGE = 4;
     /** İmleç bir tablonun sol dış çizgisine (ilk sütunun sol kenarı) yakınsa tabloyu bul. */
     const leftEdge = (view: any, ev: MouseEvent): { td: HTMLElement; pos: number; table: any } | null => {
-      const t = ev.target as HTMLElement | null;
-      const td = t?.closest?.("td,th") as HTMLElement | null;
+      // hedef td olmayabilir (kenar çizgisi/negatif girintili tablo): noktadaki öğelerden tabloyu bul
+      let td: HTMLElement | null = null;
+      const els = (document.elementsFromPoint?.(ev.clientX, ev.clientY) || [ev.target]) as HTMLElement[];
+      for (const el of els) {
+        if (!el || !view.dom.contains(el)) continue;
+        const c = el.closest?.("td,th") as HTMLElement | null;
+        if (c) { td = c; break; }
+        const tb = (el.matches?.("table") ? el : el.closest?.("table")) as HTMLElement | null;
+        if (tb) {
+          for (const tr of Array.from(tb.querySelectorAll(":scope > tbody > tr, :scope > tr")) as HTMLElement[]) {
+            const r = tr.getBoundingClientRect();
+            if (ev.clientY >= r.top && ev.clientY <= r.bottom) { td = tr.firstElementChild as HTMLElement; break; }
+          }
+          if (td) break;
+        }
+      }
       if (!td || !view.dom.contains(td)) return null;
       const tr = td.parentElement as HTMLElement;
       if (td !== tr.firstElementChild) return null;
       const c = td.getBoundingClientRect();
-      if (Math.abs(ev.clientX - c.left) > EDGE) return null;
+      if (ev.clientX < c.left - 5 || ev.clientX > c.left + 4) return null;
       const inside = view.posAtDOM(td, 0);
       const $p = view.state.doc.resolve(inside);
-      // yalnızca en dıştaki değil, bu hücrenin ait olduğu tablo
       for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "table") return { td, pos: $p.before(d), table: $p.node(d) };
       return null;
     };
@@ -200,6 +234,13 @@ export const TableLogic = Extension.create({
               if (hit) view.dom.style.cursor = "col-resize";
               else if (view.dom.style.cursor === "col-resize" && !view.dom.querySelector(".resize-cursor")) view.dom.style.cursor = "";
               return false;
+            },
+            dblclick(view: any, ev: MouseEvent) {
+              const hit = leftEdge(view, ev);
+              if (!hit) return false;
+              ev.preventDefault();
+              fitColumnToContent(ext.editor, hit.pos, 0);
+              return true;
             },
             mousedown(view: any, ev: MouseEvent) {
               const hit = leftEdge(view, ev);
@@ -256,6 +297,15 @@ export const TableLogic = Extension.create({
               if (ev.buttons) return false;
               view.dom.style.cursor = rowAt(view, ev) ? "row-resize" : "";
               return false;
+            },
+            // satır çizgisine çift tık: yükseklik içeriğe göre en aza iner
+            dblclick(view: any, ev: MouseEvent) {
+              const hit = rowAt(view, ev);
+              if (!hit) return false;
+              ev.preventDefault();
+              const node = view.state.doc.nodeAt(hit.pos);
+              if (node) view.dispatch(view.state.tr.setNodeMarkup(hit.pos, undefined, { ...node.attrs, height: null, exact: null }));
+              return true;
             },
             mousedown(view: any, ev: MouseEvent) {
               const hit = rowAt(view, ev);
@@ -675,6 +725,28 @@ export const LinkedColumns = Extension.create({
         key: new PluginKey("awLinkedCols"),
         props: {
           handleDOMEvents: {
+            // sütun çizgisine çift tık: sütun içeriğe göre en aza iner
+            dblclick(view: any, ev: MouseEvent) {
+              if (!view.dom.classList.contains("resize-cursor")) return false;
+              const el = (document.elementsFromPoint?.(ev.clientX, ev.clientY) || []).find((e: any) => view.dom.contains(e) && e.closest?.("td,th")) as HTMLElement | undefined;
+              const td = el?.closest("td,th") as HTMLElement | null;
+              if (!td) return false;
+              const r = td.getBoundingClientRect();
+              const nearRight = Math.abs(ev.clientX - r.right) <= Math.abs(ev.clientX - r.left);
+              const $p = view.state.doc.resolve(view.posAtDOM(td, 0));
+              let tpos = -1;
+              for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "table") { tpos = $p.before(d); break; }
+              if (tpos < 0) return false;
+              const t = tableAt(view.state, tpos); if (!t) return false;
+              const cellPos = $p.before($p.depth); // hücre başlangıcı
+              const c0 = t.map.colCount(cellPos - t.start);
+              const span = Number(t.node.nodeAt(cellPos - t.start)?.attrs.colspan || 1);
+              const col = nearRight ? c0 + span - 1 : c0 - 1;
+              if (col < 0) return false;
+              ev.preventDefault();
+              fitColumnToContent(editor, tpos, col);
+              return true;
+            },
             mousedown(view: any, ev: MouseEvent) {
               if (ev.button !== 0 || !view.dom.classList.contains("resize-cursor")) return false;
               const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
@@ -861,4 +933,72 @@ export function selectLinkedTables(editor: any): number {
   const to = Selection.near(doc.resolve(last.pos + last.node.nodeSize - 1), -1).to;
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, from, to)));
   return g.length;
+}
+
+// ---------------- içeriğe göre en aza indirme / tablo ayırma ----------------
+
+/** Bir sütunu içeriğindeki en geniş satıra göre daraltır/genişletir (Word'de çizgiye çift tık). */
+export function fitColumnToContent(editor: any, tablePos: number, col: number) {
+  const view = editor.view;
+  const info = tableAt(editor.state, tablePos);
+  if (!info) return;
+  const scale = editor.storage.pagination?.layout?.scale || 1;
+  const edges = gridEdges(view, scale, info);
+  if (!edges) return;
+  const widths = edges.slice(1).map((v, i) => v - edges[i]);
+  const W = info.map.width;
+  let best = 0;
+  for (let r = 0; r < info.map.height; r++) {
+    const off = info.map.map[r * W + col];
+    if (info.map.colCount(off) !== col) continue;
+    const cell = info.node.nodeAt(off);
+    if (!cell || Number(cell.attrs.colspan || 1) > 1) continue;
+    const dom = view.nodeDOM(info.start + off) as HTMLElement | null;
+    if (!dom) continue;
+    const cs = getComputedStyle(dom);
+    const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+    let w = 0;
+    for (const el of Array.from(dom.children) as HTMLElement[]) {
+      const keep = { w: el.style.width, ws: el.style.whiteSpace, d: el.style.display };
+      el.style.width = "max-content"; el.style.whiteSpace = "nowrap";
+      const m = getComputedStyle(el);
+      w = Math.max(w, el.getBoundingClientRect().width / scale + (parseFloat(m.marginLeft) || 0));
+      el.style.width = keep.w; el.style.whiteSpace = keep.ws; el.style.display = keep.d;
+    }
+    best = Math.max(best, w + pad / 1);
+  }
+  if (!best) return;
+  widths[col] = Math.max(24, Math.ceil(best) + 2);
+  applyColWidths(editor, widths, tablePos);
+}
+
+/** İmlecin bulunduğu satırdan itibaren tabloyu iki ayrı tabloya böler (araya boş paragraf girer). */
+export function splitTableHere(editor: any): boolean {
+  const info = currentTable(editor.state);
+  if (!info) return false;
+  const rows = selectedRows(editor.state, info);
+  const ri = rows.length ? Math.min(...rows) : 0;
+  const { schema } = editor.state;
+  const para = schema.nodes.paragraph.create();
+  const tr = editor.state.tr;
+  if (ri <= 0) {
+    tr.insert(info.pos, para);
+  } else {
+    const rowsArr: any[] = []; info.node.forEach((r: any) => rowsArr.push(r));
+    const t1 = info.node.type.create(info.node.attrs, rowsArr.slice(0, ri));
+    const t2 = info.node.type.create({ ...info.node.attrs, sep: true }, rowsArr.slice(ri));
+    tr.replaceWith(info.pos, info.pos + info.node.nodeSize, [t1, para, t2]);
+  }
+  editor.view.dispatch(tr);
+  return true;
+}
+
+/** Tablonun hemen öncesine / sonrasına boş paragraf ekler (tablolar yapışık olsa da). */
+export function insertParaAroundTable(editor: any, after: boolean): boolean {
+  const info = currentTable(editor.state);
+  if (!info) return false;
+  const para = editor.state.schema.nodes.paragraph.create();
+  const at = after ? info.pos + info.node.nodeSize : info.pos;
+  editor.view.dispatch(editor.state.tr.insert(at, para));
+  return true;
 }

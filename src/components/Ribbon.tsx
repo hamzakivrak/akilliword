@@ -320,6 +320,10 @@ export default function Ribbon({ x, collapsed, setCollapsed }: { x: Ctx; collaps
   return (
     <div className="aw-ribbon">
       <div className="aw-rtabs">
+        <span className="aw-qat">
+          <button className="aw-rtab" title="Geri al (Ctrl+Z)" onMouseDown={(ev) => ev.preventDefault()} onClick={() => (x.undo ? x.undo() : e?.chain().focus().undo().run())}>↶</button>
+          <button className="aw-rtab" title="Yinele (Ctrl+Y)" onMouseDown={(ev) => ev.preventDefault()} onClick={() => (x.redo ? x.redo() : e?.chain().focus().redo().run())}>↷</button>
+        </span>
         {tabs.map((t) => <button key={t.id} className={"aw-rtab" + (active === t.id ? " active" : "")} onClick={() => { setTabId(t.id); setCollapsed(false); }} onDoubleClick={() => setCollapsed(!collapsed)}>{t.label}</button>)}
         {ctxTab && <button className={"aw-rtab" + (active === "ctx" ? " active" : "")} style={{ color: "#c77700" }} onClick={() => setTabId("ctx")}>{ctxTab === "table" ? "Tablo Araçları" : "Resim Araçları"}</button>}
         <span style={{ flex: 1 }} />
@@ -327,7 +331,7 @@ export default function Ribbon({ x, collapsed, setCollapsed }: { x: Ctx; collaps
       </div>
       {!collapsed && (
         <div className="aw-rbody">
-          {active === "ctx" && ctxTab === "table" && <div className="aw-group"><div className="items"><button className="aw-btn big" onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); x.tableMenu(r.left, r.bottom); }}><span className="ic">⊞</span>Tablo işlemleri</button>{["rowBelow", "colRight", "merge", "split", "fitWin", "formula", "keyword", "rules"].map((id) => <button key={id} className="aw-btn" onClick={() => x.act("t:" + id)}>{({ rowBelow: "+ Satır", colRight: "+ Sütun", merge: "Birleştir", split: "Böl", fitWin: "Pencereye sığdır", formula: "ƒ Formül", keyword: "⚑ Anahtar", rules: "Koşullu kural" } as any)[id]}</button>)}</div><div className="gl">Tablo</div></div>}
+          {active === "ctx" && ctxTab === "table" && <div className="aw-group"><div className="items"><button className="aw-btn big" onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); x.tableMenu(r.left, r.bottom); }}><span className="ic">⊞</span>Tablo işlemleri</button>{["rowBelow", "colRight", "merge", "split", "bordersOn", "bordersOff", "splitHere", "fitWin", "formula", "keyword", "rules"].map((id) => <button key={id} className="aw-btn" onClick={() => x.act("t:" + id)}>{({ rowBelow: "+ Satır", colRight: "+ Sütun", merge: "Birleştir", split: "Böl", bordersOn: "▦ Kenarlık göster", bordersOff: "▫ Kenarlık gizle", splitHere: "⇅ Tabloyu böl", fitWin: "Pencereye sığdır", formula: "ƒ Formül", keyword: "⚑ Anahtar", rules: "Koşullu kural" } as any)[id]}</button>)}</div><div className="gl">Tablo</div></div>}
           {active === "ctx" && ctxTab === "image" && <div className="aw-group"><div className="items"><button className="aw-btn" onClick={() => x.dlg("imageProps")}>Boyut / konum…</button><button className="aw-btn" onClick={() => e.chain().focus().deleteSelection().run()}>Sil</button></div><div className="gl">Resim</div></div>}
           {active !== "ctx" && tabs.find((t) => t.id === active)?.groups.map((g) => (
             <div className="aw-group" key={g.label}>
