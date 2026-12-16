@@ -92,6 +92,9 @@ function listStyleFor(level: NumLevel | undefined, allLevels?: Record<number, Nu
   return base;
 }
 
+/** PAGE ve NUMPAGES alanları (PAGEREF / sayfa atıfı değil: o alanların hazır sonucu korunur) */
+const isPageField = (ins: string) => /^PAGE(\s|\\|$)/.test(ins) || ins.startsWith("NUMPAGES");
+
 class Importer {
   warnings: string[] = [];
   rels: Rels = {};
@@ -419,9 +422,9 @@ class Importer {
               if (rc.name === "w:instrText" && fieldState) {
                 fieldState.instr += textOf(rc);
                 const ins = fieldState.instr.trim().toUpperCase();
-                if (!fieldState.token && (ins.startsWith("PAGE") || ins.startsWith("NUMPAGES"))) {
+                if (!fieldState.token && (isPageField(ins))) {
                   fieldState.token = true;
-                  buf += ins.startsWith("PAGE") ? "{sayfa}" : "{toplam}";
+                  buf += /^PAGE(\s|\\|$)/.test(ins) ? "{sayfa}" : "{toplam}";
                 }
                 continue;
               }
@@ -467,9 +470,9 @@ class Importer {
             break;
           case "w:fldSimple": {
             const ins = (attr(c, "w:instr") || "").trim().toUpperCase();
-            if (ins.startsWith("PAGE") || ins.startsWith("NUMPAGES")) {
+            if (isPageField(ins)) {
               const rr = kid(c, "w:r");
-              pushText(ins.startsWith("PAGE") ? "{sayfa}" : "{toplam}", rr && kid(rr, "w:rPr") ? [kid(rr, "w:rPr")!] : [], link, track);
+              pushText(/^PAGE(\s|\\|$)/.test(ins) ? "{sayfa}" : "{toplam}", rr && kid(rr, "w:rPr") ? [kid(rr, "w:rPr")!] : [], link, track);
             } else await walk(c, link, track);
             break;
           }
@@ -507,7 +510,13 @@ class Importer {
     const level = chain.heading && chain.heading <= 3 ? chain.heading : outline !== undefined && outline <= 2 ? outline + 1 : undefined;
     let node: JNode;
     if (level) {
-      node = { type: "heading", attrs: { level: Math.min(6, level), ...(align ? { textAlign: align } : {}), lineHeight: attrs.lineHeight, spaceAfter: after ? Math.round(after * 10) / 10 : 0, spaceBefore: before ? Math.round(before * 10) / 10 : 0 }, content: clean };
+      let numStyle: string | undefined;
+      if (numId) {
+        const dfn = this.numbering[numId];
+        const ls = dfn ? listStyleFor(dfn.levels[ilvl], dfn.levels) : "decimal";
+        numStyle = ls === "legal" ? "legal" : /roman/.test(ls) && /^upper/.test(ls) ? "outline" : "simple";
+      }
+      node = { type: "heading", attrs: { level: Math.min(6, level), ...(numStyle ? { numStyle } : {}), ...(align ? { textAlign: align } : {}), lineHeight: attrs.lineHeight, spaceAfter: after ? Math.round(after * 10) / 10 : 0, spaceBefore: before ? Math.round(before * 10) / 10 : 0 }, content: clean };
     } else {
       if (!numId) {
         if (hanging > 0) attrs.indent = String(Math.max(0, Math.round(((indentLeft - hanging) / 567) * 100) / 100));
@@ -909,11 +918,11 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
           else if (c.name === "w:br" || c.name === "w:cr") txt += "\n";
           else if (c.name === "w:instrText") {
             const ins = textOf(c).trim().toUpperCase();
-            if (ins.startsWith("PAGE")) txt += "{sayfa}";
+            if (/^PAGE(\s|\\|$)/.test(ins)) txt += "{sayfa}";
             else if (ins.startsWith("NUMPAGES")) txt += "{toplam}";
           } else if (c.name === "w:fldSimple") {
             const ins = (attr(c, "w:instr") || "").trim().toUpperCase();
-            if (ins.startsWith("PAGE")) txt += "{sayfa}";
+            if (/^PAGE(\s|\\|$)/.test(ins)) txt += "{sayfa}";
             else if (ins.startsWith("NUMPAGES")) txt += "{toplam}";
           } else walk(c);
         }
