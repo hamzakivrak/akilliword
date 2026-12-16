@@ -469,3 +469,7 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 
 /* hücre içi boş satırlar yazı boyutuna göre yer kaplasın (Word gibi sıkışık tablo) */
 .ProseMirror td > p, .ProseMirror th > p { min-height: 0; }
+
+.aw-exitlist { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; }
+.aw-exitlist label { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.aw-exitlist .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }

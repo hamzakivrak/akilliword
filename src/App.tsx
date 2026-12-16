@@ -593,15 +593,22 @@ export default function App() {
     window.addEventListener("beforeunload", bu);
     let un: any;
     if (isTauri()) {
-      import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-        un = await getCurrentWindow().onCloseRequested((ev: any) => { if (tabsRef.current.some(isDirty) || dbDirtyRef.current()) { ev.preventDefault(); setConfirm({ kind: "app" }); } });
+      // Çarpıya basılınca Rust tarafı "aw-close-request" olayı gönderir; kaydedilmemiş belge yoksa doğrudan kapanır
+      Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]).then(async ([ev, core]) => {
+        un = await ev.listen("aw-close-request", () => { if (tabsRef.current.some(isDirty) || dbDirtyRef.current()) openExitRef.current(); else void quitRef.current(); });
+        await core.invoke("frontend_ready");
       }).catch(() => {});
     }
     return () => { window.removeEventListener("beforeunload", bu); un?.(); };
   }, []);
   const dbDirtyRef = useRef(dbDirty);
   dbDirtyRef.current = dbDirty;
+  const [exitSave, setExitSave] = useState<Record<string, boolean>>({});
+  const openExit = () => { setExitSave(Object.fromEntries(tabsRef.current.filter(isDirty).map((t) => [t.id, true]))); setConfirm({ kind: "app" }); };
+  const openExitRef = useRef(openExit); openExitRef.current = openExit;
+  const quitRef = useRef<() => Promise<void>>(async () => {});
   const quitApp = async () => { try { const { getCurrentWindow } = await import("@tauri-apps/api/window"); await kvDel("recovery"); await getCurrentWindow().destroy(); } catch { window.close(); } };
+  quitRef.current = quitApp;
 
   // ---- sürükle bırak ----
   useEffect(() => {
@@ -798,15 +805,31 @@ export default function App() {
         <Modal title="Kaydedilmemiş değişiklikler" size="narrow" onClose={() => setConfirm(null)} footer={
           <>
             <button className="aw-secondary" onClick={() => setConfirm(null)}>İptal</button>
-            <button className="aw-dangerbtn" onClick={() => { const c = confirm; setConfirm(null); if (c.kind === "tab") closeTabNow(c.tabId!); else quitApp(); }}>Kaydetme</button>
+            <button className="aw-dangerbtn" onClick={() => { const c = confirm; setConfirm(null); if (c.kind === "tab") closeTabNow(c.tabId!); else quitApp(); }}>{confirm.kind === "app" ? "Hiçbirini kaydetme" : "Kaydetme"}</button>
             <button className="aw-primary" onClick={async () => {
               const c = confirm;
               if (c.kind === "tab") { const t = tabById(c.tabId!); if (t && (await saveTab(t))) { setConfirm(null); closeTabNow(t.id); } }
-              else { for (const t of tabsRef.current.filter(isDirty)) if (!(await saveTab(t))) return; if (dbDirty() && !(await dbSave("json"))) return; setConfirm(null); quitApp(); }
-            }}>Kaydet</button>
+              else { for (const t of tabsRef.current.filter(isDirty)) if (exitSave[t.id] !== false && !(await saveTab(t))) return; if (dbDirty() && !(await dbSave("json"))) return; setConfirm(null); quitApp(); }
+            }}>{confirm.kind === "app" ? "Tamam" : "Kaydet"}</button>
           </>
         }>
-          <div>{confirm.kind === "tab" ? `“${tabById(confirm.tabId!)?.title}” belgesindeki değişiklikler kaydedilsin mi?` : "Kaydedilmemiş belgeler var. Çıkmadan önce kaydedilsin mi?"}{dbDirty() && <div className="aw-note" style={{ marginTop: 8 }}>Veritabanında kaydedilmemiş değişiklikler var — “Kaydet” veritabanını da JSON olarak kaydeder.</div>}</div>
+          <div>{confirm.kind === "tab" ? `“${tabById(confirm.tabId!)?.title}” belgesindeki değişiklikler kaydedilsin mi?` : (
+            <>
+              <div>Kaydedilmemiş belgeler var. Her biri için seçin:</div>
+              <div className="aw-exitlist">
+                {tabsRef.current.filter(isDirty).map((t) => (
+                  <label key={t.id}>
+                    <span className="nm" title={t.title}>📄 {t.title}</span>
+                    <select value={exitSave[t.id] === false ? "no" : "yes"} onChange={(e) => setExitSave({ ...exitSave, [t.id]: e.target.value === "yes" })}>
+                      <option value="yes">Kaydet</option>
+                      <option value="no">Kaydetme</option>
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <div className="aw-note">Tamam: seçilenler kaydedilir, sonra program kapanır. İptal: kapatmaktan vazgeçer.</div>
+            </>
+          )}{dbDirty() && <div className="aw-note" style={{ marginTop: 8 }}>Veritabanında kaydedilmemiş değişiklikler var — “Kaydet” veritabanını da JSON olarak kaydeder.</div>}</div>
         </Modal>
       )}
       {recovery && (
