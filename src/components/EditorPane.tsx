@@ -454,7 +454,7 @@ export default function EditorPane(props: PaneProps) {
       {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} />}
       <div className="aw-scroll" ref={scrollRef}>
         <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
-          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})` }}
+          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})`, ["--bf" as any]: `"${tab.baseFont}", serif` }}
                onDoubleClick={(ev) => {
                  // Word gibi: sayfanın üst/alt boşluğuna (cetvelin dışı) çift tıklayınca üst/alt bilgi düzenlenir
                  const t = ev.target as HTMLElement;

@@ -450,3 +450,4 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 
 .aw-qat { display: inline-flex; gap: 0; margin-right: 6px; border-right: 1px solid var(--border); padding-right: 4px; }
 .aw-qat .aw-rtab { font-size: 17px; padding: 2px 9px; }
+.aw-region, .aw-region-pm, .aw-inline-region .ProseMirror { font-family: var(--bf, inherit); }

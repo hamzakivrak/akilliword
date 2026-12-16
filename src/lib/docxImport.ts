@@ -440,7 +440,7 @@ class Importer {
                 }
               } else if (rc.name === "w:lastRenderedPageBreak") {
                 /* yok say */
-              } else if (rc.name === "w:drawing" || rc.name === "w:pict") {
+              } else if (rc.name === "w:drawing" || rc.name === "w:pict" || rc.name === "w:object") {
                 flush();
                 const img = await this.drawing(rc, rels, base);
                 if (img) content.push(img);
@@ -606,8 +606,22 @@ class Importer {
     return out;
   }
 
+  textWidthPx = 0;
   async tbl(t: XNode, rels: Rels, base: string): Promise<JNode> {
     const grid = kids(kid(t, "w:tblGrid"), "w:gridCol").map((g) => parseInt(W(g, "w") || "0", 10) / 15);
+    {
+      // otomatik sığdırmalı (autofit) ve genişlik belirtilmemiş tablo, metin alanından geniş ise Word/LibreOffice gibi sığdır
+      const pr0 = kid(t, "w:tblPr");
+      const fixed = W(kid(pr0, "w:tblLayout"), "type") === "fixed";
+      const wType = W(kid(pr0, "w:tblW"), "type");
+      const total = grid.reduce((a, b) => a + b, 0);
+      const ind0 = parseInt(W(kid(pr0, "w:tblInd"), "w") || "0", 10) / 15;
+      const avail = this.textWidthPx - Math.max(0, ind0);
+      if (!fixed && (!wType || wType === "auto") && this.textWidthPx > 0 && total > avail * 1.015 && avail > 100) {
+        const f = avail / total;
+        for (let i = 0; i < grid.length; i++) grid[i] = Math.max(12, grid[i] * f);
+      }
+    }
     const rows: JNode[] = [];
     const rowNodes = kids(t, "w:tr");
     const active: Record<number, JNode> = {};
@@ -1032,6 +1046,15 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
   const body = kid(root, "w:body");
   if (!body) throw new Error("Belge gövdesi bulunamadı.");
 
+  {
+    const s0 = kids(body, "w:sectPr")[0];
+    const sz0 = kid(s0, "w:pgSz"), mr0 = kid(s0, "w:pgMar");
+    if (sz0 && mr0) {
+      const pw = parseInt(W(sz0, "w") || "11906", 10), ph = parseInt(W(sz0, "h") || "16838", 10);
+      const w0 = W(sz0, "orient") === "landscape" ? Math.max(pw, ph) : Math.min(pw, ph);
+      imp.textWidthPx = (w0 - parseInt(W(mr0, "left") || "1417", 10) - parseInt(W(mr0, "right") || "1417", 10)) / 15;
+    }
+  }
   const content = await imp.blocks(body, imp.rels, "word/document.xml");
 
   // sayfa ayarları
@@ -1044,6 +1067,13 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
     }
     return last;
   })());
+
+  // çok bölümlü belgelerde (kapak + gövde) üst/alt bilgi, sayfa kenarlığı ve 'ilk sayfa farklı' ilk tanımlayan bölümden alınır
+  const allSects: XNode[] = [];
+  for (const p of kids(body, "w:p")) { const sp = path(p, "w:pPr/w:sectPr"); if (sp) allSects.push(sp); }
+  for (const bs of kids(body, "w:sectPr")) allSects.push(bs);
+  const hs: XNode | undefined = allSects.find((x) => kids(x, "w:headerReference").length || kids(x, "w:footerReference").length) || sect;
+  const bs0: XNode | undefined = allSects.find((x) => kid(x, "w:pgBorders")) || sect;
 
   if (sect) {
     const pgSz = kid(sect, "w:pgSz");
@@ -1069,9 +1099,9 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       page.headerDistance = g("header", 708);
       page.footerDistance = g("footer", 708);
     }
-    page.differentFirstPage = !!kid(sect, "w:titlePg");
+    page.differentFirstPage = !!kid(hs, "w:titlePg");
     {
-      const pb = kid(sect, "w:pgBorders");
+      const pb = kid(bs0, "w:pgBorders");
       const side = kid(pb, "w:top") || kid(pb, "w:left") || kid(pb, "w:bottom") || kid(pb, "w:right");
       const val = W(side, "val");
       if (pb && side && val && val !== "nil" && val !== "none") {
@@ -1089,8 +1119,8 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       }
     }
     const relsDoc = imp.rels;
-    const refs = kids(sect, "w:headerReference");
-    const frefs = kids(sect, "w:footerReference");
+    const refs = kids(hs, "w:headerReference");
+    const frefs = kids(hs, "w:footerReference");
     const pickRef = (list: XNode[], type: string) => list.find((r) => W(r, "type") === type);
     let firstFooterRegion: Region | undefined;
     for (const [list, kind] of [[refs, "header"], [frefs, "footer"]] as [XNode[], string][]) {
