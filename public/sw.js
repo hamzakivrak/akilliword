@@ -1,6 +1,6 @@
 /* AkıllıWord servis çalışanı: çevrimdışı çalışma + yeni sürümü fark edip bildirme.
    Strateji: gezinme isteklerinde ağ-öncelikli (güncel sürüm gelsin), diğerlerinde önbellek-öncelikli. */
-const CACHE = "akilliword-v4";
+const CACHE = "akilliword-v5";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -27,7 +27,7 @@ self.addEventListener("fetch", (event) => {
 
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-cache" }) // GitHub Pages HTTP önbelleğini (≈10 dk) atla: yeni sürüm hemen gelsin
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put("./index.html", copy));
