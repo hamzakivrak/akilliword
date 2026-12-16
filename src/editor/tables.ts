@@ -85,6 +85,8 @@ export const AwTable = Table.extend({
       align: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute("data-talign"), renderHTML: (a: any) => (a.align ? { "data-talign": a.align } : {}) },
       indent: { default: null, parseHTML: (el: HTMLElement) => Number(el.getAttribute("data-tindent")) || null, renderHTML: (a: any) => (a.indent ? { "data-tindent": a.indent } : {}) },
       // sep: bu tablo üstündeki bitişik tablodan AYRILMIŞ (sütunlar birlikte hareket etmez)
+      // link: bu tablo üstündeki bitişik tabloya BAĞLI (varsayılan: bağımsız)
+      link: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-link") ? true : null), renderHTML: (a: any) => (a.link ? { "data-link": "1" } : {}) },
       sep: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-sep") ? true : null), renderHTML: (a: any) => (a.sep ? { "data-sep": "1" } : {}) },
     };
   },
@@ -644,13 +646,13 @@ export function linkedGroup(doc: any, tablePos: number): GroupItem[] {
   for (let j = idx - 1; j >= 0; j--) {
     const it = items[j];
     if (isGap(it.node)) continue;
-    if (it.node.type.name === "table" && !cur.node.attrs.sep) { group.unshift(it); cur = it; } else break;
+    if (it.node.type.name === "table" && cur.node.attrs.link) { group.unshift(it); cur = it; } else break;
   }
   cur = items[idx];
   for (let j = idx + 1; j < items.length; j++) {
     const it = items[j];
     if (isGap(it.node)) continue;
-    if (it.node.type.name === "table" && !it.node.attrs.sep) { group.push(it); cur = it; } else break;
+    if (it.node.type.name === "table" && it.node.attrs.link) { group.push(it); cur = it; } else break;
   }
   void cur;
   return group;
@@ -896,30 +898,35 @@ export function setBorderPreset(editor: any, preset: BorderPreset, widthPx: numb
 export function toggleSep(editor: any, below: boolean): boolean | null {
   const info = currentTable(editor.state);
   if (!info) return null;
-  let target = info;
+  let target: TableInfo | null = info;
+  const $p = editor.state.doc.resolve(info.pos);
+  const parent = $p.parent;
   if (below) {
-    const g = linkedGroup(editor.state.doc, info.pos);
-    const i = g.findIndex((x) => x.pos === info.pos);
-    const nx = g[i + 1];
-    if (!nx) {
-      // zaten ayrılmış olabilir: bir sonraki bitişik tabloyu bul
-      const $p = editor.state.doc.resolve(info.pos);
-      let p = info.pos + info.node.nodeSize, found: TableInfo | null = null;
-      for (let k = $p.index() + 1; k < $p.parent.childCount; k++) {
-        const n = $p.parent.child(k);
-        if (n.type.name === "paragraph" && n.content.size === 0) { p += n.nodeSize; continue; }
-        if (n.type.name === "table") found = { pos: p, node: n, start: p + 1, map: TableMap.get(n) };
-        break;
-      }
-      if (!found) return null;
-      target = found;
-    } else target = { pos: nx.pos, node: nx.node, start: nx.pos + 1, map: TableMap.get(nx.node) };
+    let p = info.pos + info.node.nodeSize, found: TableInfo | null = null;
+    for (let k = $p.index() + 1; k < parent.childCount; k++) {
+      const n = parent.child(k);
+      if (n.type.name === "paragraph" && n.content.size === 0) { p += n.nodeSize; continue; }
+      if (n.type.name === "table") found = { pos: p, node: n, start: p + 1, map: TableMap.get(n) };
+      break;
+    }
+    target = found;
+    if (!target) return null;
+  } else {
+    // üstte (yalnızca boş paragraflarla ayrılmış) bitişik tablo var mı?
+    let ok = false;
+    for (let k = $p.index() - 1; k >= 0; k--) {
+      const n = parent.child(k);
+      if (n.type.name === "paragraph" && n.content.size === 0) continue;
+      ok = n.type.name === "table";
+      break;
+    }
+    if (!ok) return null;
   }
   const tr = editor.state.tr;
-  const nowSep = !target.node.attrs.sep;
-  tr.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, sep: nowSep ? true : null });
+  const nowLinked = !target.node.attrs.link;
+  tr.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, link: nowLinked ? true : null });
   editor.view.dispatch(tr);
-  return nowSep;
+  return !nowLinked; // true = ayrıldı
 }
 
 export function selectLinkedTables(editor: any): number {
@@ -937,15 +944,7 @@ export function selectLinkedTables(editor: any): number {
 
 // ---------------- içeriğe göre en aza indirme / tablo ayırma ----------------
 
-/** Bir sütunu içeriğindeki en geniş satıra göre daraltır/genişletir (Word'de çizgiye çift tık). */
-export function fitColumnToContent(editor: any, tablePos: number, col: number) {
-  const view = editor.view;
-  const info = tableAt(editor.state, tablePos);
-  if (!info) return;
-  const scale = editor.storage.pagination?.layout?.scale || 1;
-  const edges = gridEdges(view, scale, info);
-  if (!edges) return;
-  const widths = edges.slice(1).map((v, i) => v - edges[i]);
+function columnNeed(view: any, info: TableInfo, scale: number, col: number): number {
   const W = info.map.width;
   let best = 0;
   for (let r = 0; r < info.map.height; r++) {
@@ -965,11 +964,55 @@ export function fitColumnToContent(editor: any, tablePos: number, col: number) {
       w = Math.max(w, el.getBoundingClientRect().width / scale + (parseFloat(m.marginLeft) || 0));
       el.style.width = keep.w; el.style.whiteSpace = keep.ws; el.style.display = keep.d;
     }
-    best = Math.max(best, w + pad / 1);
+    best = Math.max(best, w + pad);
   }
-  if (!best) return;
-  widths[col] = Math.max(24, Math.ceil(best) + 2);
+  return best ? Math.max(24, Math.ceil(best) + 2) : 0;
+}
+
+/** Bir sütunu içeriğindeki en geniş satıra göre daraltır/genişletir (Word'de çizgiye çift tık). */
+export function fitColumnToContent(editor: any, tablePos: number, col: number) {
+  const view = editor.view;
+  const info = tableAt(editor.state, tablePos);
+  if (!info) return;
+  const scale = editor.storage.pagination?.layout?.scale || 1;
+  const edges = gridEdges(view, scale, info);
+  if (!edges) return;
+  const widths = edges.slice(1).map((v, i) => v - edges[i]);
+  const need = columnNeed(view, info, scale, col);
+  if (!need) return;
+  widths[col] = need;
   applyColWidths(editor, widths, tablePos);
+}
+
+/** Yalnız bu tabloyu içeriğe göre otomatik sığdırır: sütun genişlikleri en uzun içeriğe, satır yükseklikleri otomatiğe. */
+export function autoFitTable(editor: any, tablePos: number, maxWidthPx: number) {
+  const view = editor.view;
+  const info = tableAt(editor.state, tablePos);
+  if (!info) return;
+  const scale = editor.storage.pagination?.layout?.scale || 1;
+  const edges = gridEdges(view, scale, info);
+  if (!edges) return;
+  const cur = edges.slice(1).map((v, i) => v - edges[i]);
+  const widths = cur.map((w, c) => columnNeed(view, info, scale, c) || w);
+  const sum = widths.reduce((a, b) => a + b, 0);
+  const out = (maxWidthPx > 0 && sum > maxWidthPx ? widths.map((w) => Math.max(24, (w * maxWidthPx) / sum)) : widths).map((w) => Math.round(w));
+  const tr = editor.state.tr;
+  const seen = new Set<number>();
+  const { map, start, node } = info;
+  for (let i = 0; i < map.map.length; i++) {
+    const off = map.map[i];
+    if (seen.has(off)) continue;
+    seen.add(off);
+    const col = i % map.width;
+    const cell = node.nodeAt(off);
+    if (!cell) continue;
+    const span = cell.attrs.colspan || 1;
+    tr.setNodeMarkup(start + off, undefined, { ...cell.attrs, colwidth: out.slice(col, col + span) });
+  }
+  node.forEach((row: any, o: number) => {
+    if (row.attrs.height || row.attrs.exact) tr.setNodeMarkup(start + o, undefined, { ...row.attrs, height: null, exact: null });
+  });
+  view.dispatch(tr);
 }
 
 /** İmlecin bulunduğu satırdan itibaren tabloyu iki ayrı tabloya böler (araya boş paragraf girer). */
@@ -986,7 +1029,7 @@ export function splitTableHere(editor: any): boolean {
   } else {
     const rowsArr: any[] = []; info.node.forEach((r: any) => rowsArr.push(r));
     const t1 = info.node.type.create(info.node.attrs, rowsArr.slice(0, ri));
-    const t2 = info.node.type.create({ ...info.node.attrs, sep: true }, rowsArr.slice(ri));
+    const t2 = info.node.type.create({ ...info.node.attrs, link: null }, rowsArr.slice(ri));
     tr.replaceWith(info.pos, info.pos + info.node.nodeSize, [t1, para, t2]);
   }
   editor.view.dispatch(tr);

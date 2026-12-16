@@ -271,6 +271,13 @@ export default function App() {
     }
     updateTabById(id, { page: { ...tt.page, ...patch } }, true);
   };
+  useEffect(() => {
+    const e: any = ed;
+    if (!e?.on) return;
+    const f = ({ transaction }: any) => { if (transaction.docChanged && transaction.getMeta("addToHistory") !== false) lastDocAt.current = Date.now(); };
+    e.on("transaction", f);
+    return () => { e.off("transaction", f); };
+  }, [ed]);
   const undoAny = (redo = false) => {
     if (!tab) return;
     const h = regHist.current[tab.id];
@@ -724,6 +731,7 @@ export default function App() {
         onListProps={() => setDlg({ name: "listProps" })}
         onRegion={(kind) => setDlg({ name: "regionEdit", props: { kind } })}
         onTableMenu={(x, y) => setTblMenu({ x, y })}
+        onTableMenuClose={() => setTblMenu(null)}
         onPage={pageWithHistory}
         onCommentClick={() => setSide("review")}
         renderFloat={(e) => cfg.floatingBar.map((i) => <React.Fragment key={i}>{renderItem(i, { ...ctx, ed: e })}</React.Fragment>)}

@@ -8,7 +8,7 @@ import type { FullConfig } from "../lib/config";
 import { buildExtensions } from "../editor/extensions";
 import { chooseFromPopup, PopupState } from "../editor/variables";
 import { repaste } from "../editor/paste";
-import { currentTable } from "../editor/tables";
+import { autoFitTable, currentTable } from "../editor/tables";
 import { regionOnPage } from "../lib/regionPages";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
@@ -31,6 +31,7 @@ export interface PaneProps {
   onListProps?: () => void;
   onRegion: (kind: "header" | "footer" | "first") => void;
   onTableMenu: (x: number, y: number) => void;
+  onTableMenuClose?: () => void;
   onPage: (tabId: string, patch: Partial<PageSettings>) => void;
   onCommentClick: (id: string) => void;
   renderFloat: (ed: any) => React.ReactNode;
@@ -212,6 +213,34 @@ export default function EditorPane(props: PaneProps) {
   const contentH = Math.max(100, H - mT - mB);
   const stride = H + GAP;
   const scale = zoom === "fit" ? Math.max(0.3, Math.min(1.25, (box.w - 24) / W)) : zoom;
+
+  const scaleRef = useRef(1);
+  scaleRef.current = scale;
+  // iki parmakla yaklaştırma/uzaklaştırma (dokunmatik) ve izleme dörtgeni/Ctrl+tekerlek
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const clamp = (z: number) => Math.round(Math.max(0.25, Math.min(4, z)) * 100) / 100;
+    const onWheel = (ev: WheelEvent) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      ev.preventDefault();
+      setZoom(clamp(scaleRef.current * Math.exp(-ev.deltaY * (ev.deltaMode === 1 ? 0.05 : 0.01))));
+    };
+    let d0 = 0, z0 = 1;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const ts = (ev: TouchEvent) => { if (ev.touches.length === 2) { d0 = dist(ev.touches); z0 = scaleRef.current; } };
+    const tm = (ev: TouchEvent) => {
+      if (ev.touches.length !== 2 || !d0) return;
+      ev.preventDefault();
+      setZoom(clamp(z0 * (dist(ev.touches) / d0)));
+    };
+    const te = (ev: TouchEvent) => { if (ev.touches.length < 2) d0 = 0; };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("touchstart", ts, { passive: true });
+    el.addEventListener("touchmove", tm, { passive: false });
+    el.addEventListener("touchend", te);
+    return () => { el.removeEventListener("wheel", onWheel); el.removeEventListener("touchstart", ts); el.removeEventListener("touchmove", tm); el.removeEventListener("touchend", te); };
+  }, []);
 
   const editor = useEditor(
     {
@@ -503,7 +532,13 @@ export default function EditorPane(props: PaneProps) {
               <div
                 className="aw-tcorner"
                 style={{ left: corner.left, top: corner.top }}
-                title="Tablo özellikleri"
+                title="Tablo özellikleri (çift tık: içeriğe sığdır)"
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  const info = currentTable(editor!.state);
+                  if (info) autoFitTable(editor, info.pos, Math.round(W - mL - mR));
+                  props.onTableMenuClose?.();
+                }}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();

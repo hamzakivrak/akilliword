@@ -489,3 +489,4 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 
 /* ilk sayfa üst bilgisi diğerlerinden yüksekse yalnız ilk bloğu aşağı iter */
 .aw-editor .ProseMirror > :first-child { margin-top: var(--aw-first-extra, 0px) !important; }
+.aw-scroll, .aw-scroll .ProseMirror { touch-action: pan-x pan-y; }

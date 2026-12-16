@@ -1,7 +1,7 @@
 import { parseTextTable, tableJson } from "../lib/tableJson";
 import type { TextStylePreset } from "../types";
 import { CaseMode, convertCase, detectCase } from "../lib/textCase";
-import { insertParaAroundTable, splitTableHere, activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, selectLinkedTables, setAllCells, setTablePosition, toggleSep } from "./tables";
+import { autoFitTable, insertParaAroundTable, splitTableHere, activeCell, alignTableText, currentTable, equalColumns, fitToContent, fitToWindow, selectLinkedTables, setAllCells, setTablePosition, toggleSep } from "./tables";
 
 /** TipTap Editor tipi bu dosyada gevşek tutulur (özel komutlar için). */
 export type Ed = any;
@@ -220,6 +220,7 @@ export function tableOps(e: Ed, ask: { formula: () => void; keyword: () => void;
     { id: "tac", label: "Tablodaki/seçili hücrelerdeki metin: ortala", run: () => alignTableText(e, "center") },
     { id: "tar", label: "Tablodaki/seçili hücrelerdeki metin: sağa", run: () => alignTableText(e, "right") },
     { id: "taj", label: "Tablodaki/seçili hücrelerdeki metin: iki yana", run: () => alignTableText(e, "justify") },
+    { id: "autoFit", label: "İçeriğe sığdır (otomatik)", run: () => { const i = currentTable(e.state); if (i) autoFitTable(e, i.pos, ask.textWidthPx || 0); } },
     { id: "fitWin", label: "Pencereye sığdır", run: () => fitToWindow(e, ask.textWidthPx), sep: true },
     { id: "fitCont", label: "İçeriğe sığdır", run: () => fitToContent(e, ask.textWidthPx) },
     { id: "eq", label: "Sütunları eşitle", run: () => equalColumns(e) },
