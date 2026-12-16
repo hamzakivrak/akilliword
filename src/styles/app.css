@@ -451,3 +451,18 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 .aw-qat { display: inline-flex; gap: 0; margin-right: 6px; border-right: 1px solid var(--border); padding-right: 4px; }
 .aw-qat .aw-rtab { font-size: 17px; padding: 2px 9px; }
 .aw-region, .aw-region-pm, .aw-inline-region .ProseMirror { font-family: var(--bf, inherit); }
+
+.aw-man .top { display: flex; gap: 8px; margin-bottom: 8px; } .aw-man .top .aw-in { flex: 1; }
+.aw-man .body { display: flex; gap: 14px; min-height: 55vh; max-height: 68vh; }
+.aw-man .toc { flex: 0 0 210px; overflow: auto; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--border); padding-right: 8px; }
+.aw-man .toc button { text-align: left; background: none; border: 0; border-radius: 6px; padding: 7px 8px; color: var(--text); display: flex; gap: 8px; align-items: center; }
+.aw-man .toc button:hover { background: rgba(127,127,127,.15); } .aw-man .toc button.on { background: #1f4e9c; color: #fff; }
+.aw-man .content { flex: 1; overflow: auto; padding-right: 6px; font-size: 13.5px; line-height: 1.55; }
+.aw-man h2 { margin: 2px 0 6px; font-size: 19px; color: #1f4e9c; } [data-theme="dark"] .aw-man h2 { color: #8fb4ff; }
+.aw-man h3 { margin: 14px 0 3px; font-size: 14.5px; }
+.aw-man .intro { background: rgba(31,78,156,.08); padding: 8px 10px; border-radius: 8px; }
+.aw-man ol { margin: 4px 0 4px 20px; padding: 0; } .aw-man li { margin: 2px 0; }
+.aw-man .tip, .aw-man .warn { margin: 6px 0; padding: 6px 10px; border-radius: 6px; border-left: 3px solid #1f4e9c; background: rgba(31,78,156,.09); }
+.aw-man .warn { border-color: #c77700; background: rgba(199,119,0,.12); }
+.aw-man .lnk { display: inline-block; margin: 4px 8px 0 0; padding: 4px 10px; border: 1px solid #1f4e9c; border-radius: 14px; color: #1f4e9c; text-decoration: none; } [data-theme="dark"] .aw-man .lnk { color: #8fb4ff; border-color: #8fb4ff; }
+@media (max-width: 700px) { .aw-man .body { flex-direction: column; } .aw-man .toc { flex: none; flex-direction: row; overflow-x: auto; border: 0; } .aw-man .toc button { white-space: nowrap; } }

@@ -282,34 +282,4 @@ export function Settings({ x, keys, setKeys, close }: { x: Ctx; keys: ApiKeyEntr
   );
 }
 
-// ---------------- Kılavuz ----------------
-const MANUAL: { t: string; b: string }[] = [
-  { t: "Başlarken", b: "Dosya menüsünden yeni belge açın veya .docx, .doc, .pdf, .txt, .html, .md dosyalarını açın. Word dosyaları gerçek sayfa düzeniyle (kenar boşlukları, üst/alt bilgi, tablolar, resimler) açılır; kaç sayfa ise o kadar sayfa görürsünüz." },
-  { t: "Sayfa akışı", b: "Metin sayfa sınırına geldiğinde otomatik olarak sonraki sayfaya geçer; hiçbir metin sayfa dışına taşmaz. Zorunlu sayfa sonu için Ctrl+Enter." },
-  { t: "Üst bilgi, alt bilgi, antet", b: "Sayfanın üstündeki/altındaki alana tıklayın. Logo/resim yükleyip genişliğini ayarlayabilir, başlık ve sol/orta/sağ metin girebilirsiniz. 'İlk sayfada farklı antet' ile ilk sayfaya ayrı antet verilir. {sayfa}, {toplam}, {tarih} yer tutucuları kullanılabilir." },
-  { t: "Sayfa numaraları", b: "Ekle/Düzen → Sayfa no: ilk sayfayı hariç tut, belirli aralıkları (2-3, 7) gizle, numaralandırmayı istediğiniz sayfadan başlat, biçim seç (Sayfa 1, 1 / N…)." },
-  { t: "Yazı tipi ve stiller", b: "Giriş sekmesinde yazı tipi, boyut, renk, vurgu var. Stiller galerisinden başlık/madde stilleri uygulanır; biçimlendirdiğiniz bir paragrafı 'Seçimden yeni stil oluştur' ile kendi stiliniz olarak kaydedin." },
-  { t: "Sağ tık menüsü", b: "Seçili metne sağ tıklayın: kopyala/yapıştır, kalın/italik, yazı tipi ve boyut, hizalama, stiller, tablo işlemleri, değişken, yorum ve yapay zeka." },
-  { t: "Listeler ve numaralandırma", b: "Numara menüsünden 1. 2. 3., a) b) c), I. II., 1.1 1.1.1 gibi biçimleri seçin. 'Önceki listeden devam et', '1'den yeniden başlat' ve 'Başlangıç değeri belirle' komutları vardır." },
-  { t: "Tablolar", b: "Ekle → Tablo: ızgaradan seçin veya satır/sütun sayısını yazın (varsayılan 3×3). Tablonun sol üst köşesindeki ⊞ tutamacı tablo özelliklerini açar. Sütun kenarlarını sürükleyerek genişletin. Birden çok hücreyi fareyle seçip birleştirebilirsiniz. Pencereye sığdır / içeriğe sığdır komutları vardır." },
-  { t: "Formüller", b: "Hücreye sağ tık → Formül ekle: =TOPLA(ÜST), =ORTALAMA(SOL), =A1*B1. Formüller kayıtlıdır; üstteki sayılar değişince otomatik hesaplanır. Boş bir hücrede Enter ile de formül başlatılabilir." },
-  { t: "Değişkenler (@@)", b: "Ekle → Değişken: anahtar ve metin tanımlayın. Belgede @@anahtar yazıp boşluk/Enter/Tab'a basın veya @@ yazıp listeden seçin. Bir metni seçip @@+ ile değişken olarak kaydedebilirsiniz. Tablo hücrelerine anahtar kelime atayıp metinde canlı atıf verebilirsiniz." },
-  { t: "Şekiller ve resimler", b: "Ekle → Şekiller galerisinden daire, dikdörtgen, ok, çizgi vb. seçin; şeklin içine yazı yazabilirsiniz. Resim ve şeklin köşe tutamacını sürükleyerek boyutlandırın." },
-  { t: "Yapıştırma", b: "PDF'ten kopyalanan bölünmüş satırlar 'Uyarla' modunda birleştirilir. Yapıştırdıktan sonra çıkan küçük çubukla Düz metin / Kaynak biçimi arasında geçin. Excel'den yapıştırılan veri tablo olur." },
-  { t: "İnceleme", b: "Değişiklik izlemeyi açın; eklemeler yeşil, silmeler kırmızı görünür. İnceleme bölmesinde kabul/reddet; yorum ekleyip yanıtlayın, çözüldü işaretleyin." },
-  { t: "Yapay zeka", b: "Metni seçin → ✨ YZ: yeniden yaz, özetle, düzelt, resmi ton… veya kendi talimatınızı yazın. Sonucu seçimin yerine koyun ya da altına ekleyin. Anahtarları Ayarlar → Yapay zeka bölümünden ekleyin." },
-  { t: "Dikte", b: "İnceleme → Dikte. Noktalama için 'nokta', 'virgül', 'yeni satır' deyin. Masaüstü uygulamasında tarayıcı konuşma tanıma çalışmazsa Ayarlar → Dikte → Gemini motorunu seçin." },
-  { t: "Kaydetme", b: "Ctrl+S Word (.docx) olarak kaydeder; Farklı Kaydet ile docx, pdf (yazdır), html, txt, md seçilir. Kapatırken kaydedilmemiş değişiklik varsa sorulur. Beklenmedik kapanmalarda belgeler otomatik kurtarılır." },
-  { t: "Kısayollar", b: "Ctrl+S kaydet, Ctrl+O aç, Ctrl+P yazdır, Ctrl+F bul, Ctrl+B/I/U biçim, Ctrl+Enter sayfa sonu. Ayarlar → Kısayollar'dan değiştirilebilir." },
-];
-export function Manual({ close }: { close: () => void }) {
-  const [q, setQ] = useState("");
-  const list = useMemo(() => MANUAL.filter((m) => !q || (m.t + " " + m.b).toLocaleLowerCase("tr").includes(q.toLocaleLowerCase("tr"))), [q]);
-  return (
-    <Modal title="Kullanım kılavuzu" size="wide" onClose={close}>
-      <input className="aw-in" placeholder="Kılavuzda ara…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      {list.map((m) => <div key={m.t}><div className="aw-h">{m.t}</div><div className="aw-note" style={{ fontSize: 13 }}>{m.b}</div></div>)}
-      {!list.length && <div className="aw-note">Sonuç yok.</div>}
-    </Modal>
-  );
-}
+export { Manual } from "./Manual";
