@@ -507,6 +507,15 @@ class Importer {
       if (after) attrs.spaceAfter = Math.round(after * 10) / 10;
       if (before) attrs.spaceBefore = Math.round(before * 10) / 10;
     }
+    {
+      // boş paragrafın yüksekliğini paragraf işareti yazı boyutu belirler (Word): hücrelerdeki boş satırlar bu yüzden sıkışık kalır
+      const hasText = (ns: JNode[]): boolean => ns.some((n) => (n.type === "text" && !!n.text) || n.type === "image" || n.type === "hardBreak" || (n.content ? hasText(n.content) : false));
+      const szv = W(kid(kid(pPr, "w:rPr"), "w:sz"), "val");
+      if (!hasText(clean) && szv && parseInt(szv, 10) > 0) {
+        const f = parseFloat(String(attrs.lineHeight)) || 1;
+        attrs.lineHeight = `${Math.round((parseInt(szv, 10) / 2) * f * 10) / 10}pt`;
+      }
+    }
     const level = chain.heading && chain.heading <= 3 ? chain.heading : outline !== undefined && outline <= 2 ? outline + 1 : undefined;
     let node: JNode;
     if (level) {

@@ -466,3 +466,6 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 .aw-man .warn { border-color: #c77700; background: rgba(199,119,0,.12); }
 .aw-man .lnk { display: inline-block; margin: 4px 8px 0 0; padding: 4px 10px; border: 1px solid #1f4e9c; border-radius: 14px; color: #1f4e9c; text-decoration: none; } [data-theme="dark"] .aw-man .lnk { color: #8fb4ff; border-color: #8fb4ff; }
 @media (max-width: 700px) { .aw-man .body { flex-direction: column; } .aw-man .toc { flex: none; flex-direction: row; overflow-x: auto; border: 0; } .aw-man .toc button { white-space: nowrap; } }
+
+/* hücre içi boş satırlar yazı boyutuna göre yer kaplasın (Word gibi sıkışık tablo) */
+.ProseMirror td > p, .ProseMirror th > p { min-height: 0; }
