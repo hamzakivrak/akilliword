@@ -211,6 +211,7 @@ function styleFromMarks(marks: JNode["marks"], extra?: { bold?: boolean; color?:
         if (f) s.font = f;
         const pt = toPt(a.fontSize);
         if (pt) s.size = Math.round(pt * 2);
+        { const ls = toPt(a.letterSpacing); if (ls) (s as any).characterSpacing = Math.round(ls * 20); }
         if (a.textCase === "upper") s.allCaps = true;
         else if (a.textCase === "small") s.smallCaps = true;
         break;
@@ -893,6 +894,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
         properties: {
           titlePage,
           page: {
+            ...(page.startPage !== undefined && page.startPage !== 1 ? { pageNumbers: { start: page.startPage } } : {}),
             ...(page.border
               ? {
                   borders: (() => {

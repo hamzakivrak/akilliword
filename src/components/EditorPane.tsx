@@ -40,6 +40,18 @@ export interface PaneProps {
 const GAP = 24;
 
 // sekmeler arası geçişte yakınlaştırma düzeyi korunur
+/** Word'de "tek" satır aralığı = yazı tipinin doğal satır yüksekliği (em cinsinden). */
+function naturalLH(font: string): number {
+  const f = (font || "").toLowerCase();
+  if (/calibri|carlito/.test(f)) return 1.22;
+  if (/cambria/.test(f)) return 1.17;
+  if (/verdana/.test(f)) return 1.215;
+  if (/tahoma/.test(f)) return 1.207;
+  if (/courier/.test(f)) return 1.133;
+  if (/segoe/.test(f)) return 1.33;
+  if (/georgia/.test(f)) return 1.136;
+  return 1.15; // Times New Roman, Arial, Liberation
+}
 const zoomMem: Record<string, number | "fit"> = {};
 
 function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, onClick, kind }: { region: Region; pageNo: number; total: number; title: string; numLabel: string | null; numCol: "left" | "center" | "right" | null; innerRef?: (el: HTMLDivElement | null) => void; onClick: () => void; kind: string }) {
@@ -449,7 +461,8 @@ export default function EditorPane(props: PaneProps) {
       const n = i + 1;
       const first = n === 1 && page.differentFirstPage;
       const hdr = first ? page.firstHeader : page.header;
-      const label = pageLabelFor(n, total, page);
+      const dn = n + (page.startPage ?? 1) - 1;
+      const label = pageLabelFor(dn, total, page);
       const hk = i < 2 ? "h" + i : "hx";
       const fk = i < 2 ? "f" + i : "fx";
       out.push(
@@ -469,7 +482,7 @@ export default function EditorPane(props: PaneProps) {
                 onSave={(r, d) => { props.onPage(tab.id, { [first ? "firstHeader" : "header"]: r, differentFirstPage: d } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion(first ? "first" : "header"); }} />
             ) : !first && !regionOnPage(hdr, n) ? null : (
-            <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => setEditing({ kind: first ? "first" : "header", sheet: i })} />
+            <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={dn} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => setEditing({ kind: first ? "first" : "header", sheet: i })} />
             )}
           </div>
           <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
@@ -478,7 +491,7 @@ export default function EditorPane(props: PaneProps) {
                 onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
                 onCancel={() => setEditing(null)} onDialog={() => { setEditing(null); props.onRegion("footer"); }} />
             ) : !regionOnPage(page.footer, n) || (n === 1 && page.differentFirstPage && page.firstFooterEmpty) ? null : (
-            <RegionView kind="footer" region={page.footer} pageNo={n} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => setEditing({ kind: "footer", sheet: i })} />
+            <RegionView kind="footer" region={page.footer} pageNo={dn} total={total} title={titleNoExt} numLabel={numInHeader ? null : label} numCol={numCol} innerRef={(el) => (regionEls.current[fk] = el)} onClick={() => setEditing({ kind: "footer", sheet: i })} />
             )}
           </div>
         </div>
@@ -497,6 +510,7 @@ export default function EditorPane(props: PaneProps) {
     "--pw": W + "px",
     "--ph": pages * stride - GAP + "px",
     "--bf": `"${tab.baseFont}", serif`,
+    "--lhf": String(naturalLH(tab.baseFont)),
     "--bs": tab.baseSize + "pt",
   } as React.CSSProperties;
 
@@ -508,7 +522,7 @@ export default function EditorPane(props: PaneProps) {
         onHeaderDist={(dy) => { hdAcc.current += dy / scale / PX_PER_CM; const v = Math.max(0, Math.round((pageRef.current.headerDistance + hdAcc.current) * 100) / 100); if (Math.abs(v - pageRef.current.headerDistance) >= 0.01) { hdAcc.current = 0; props.onPage(tab.id, { headerDistance: v }); } }} />}
       <div className={"aw-scroll" + (cfg.showRuler ? " withv" : "")} ref={scrollRef}>
         <div className="aw-stage" style={{ width: stageW, height: stageH + 60, paddingTop: 16 }}>
-          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})`, ["--bf" as any]: `"${tab.baseFont}", serif` }}
+          <div className="aw-sheetarea" ref={areaRef} style={{ top: 16, width: W, height: pages * stride - GAP, transform: `scale(${scale})`, ["--bf" as any]: `"${tab.baseFont}", serif`, ["--lhf" as any]: String(naturalLH(tab.baseFont)) }}
                onDoubleClick={(ev) => {
                  // Word gibi: sayfanın üst/alt boşluğuna (cetvelin dışı) çift tıklayınca üst/alt bilgi düzenlenir
                  const t = ev.target as HTMLElement;

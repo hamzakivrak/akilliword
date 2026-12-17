@@ -19,6 +19,11 @@ export const FontSize = Extension.create({
             parseHTML: (el: HTMLElement) => el.style.fontSize || null,
             renderHTML: (a: any) => (a.fontSize ? { style: `font-size:${a.fontSize}` } : {}),
           },
+          letterSpacing: {
+            default: null,
+            parseHTML: (el: HTMLElement) => el.style.letterSpacing || null,
+            renderHTML: (a: any) => (a.letterSpacing ? { style: `letter-spacing:${a.letterSpacing}` } : {}),
+          },
         },
       },
     ];
@@ -87,7 +92,7 @@ export const ParagraphAttrs = Extension.create({
           lineHeight: {
             default: null,
             parseHTML: (el: HTMLElement) => el.style.lineHeight || null,
-            renderHTML: (a: any) => (a.lineHeight ? { style: `line-height:${a.lineHeight}` } : {}),
+            renderHTML: (a: any) => (a.lineHeight ? { style: /^[\d.]+$/.test(String(a.lineHeight)) ? `line-height:calc(${a.lineHeight} * var(--lhf, 1.15))` : `line-height:${a.lineHeight}` } : {}),
           },
           indent: {
             default: null,

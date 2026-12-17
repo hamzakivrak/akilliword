@@ -239,6 +239,7 @@ class Importer {
       color: undefined as string | undefined,
       font: undefined as string | undefined,
       size: undefined as number | undefined,
+      spc: undefined as number | undefined,
       highlight: undefined as string | undefined,
       shade: undefined as string | undefined,
       sup: undefined as boolean | undefined,
@@ -270,6 +271,11 @@ class Importer {
           case "w:rFonts":
             props.font = W(c, "ascii") || W(c, "hAnsi") || props.font;
             break;
+          case "w:spacing": {
+            const v = parseInt(W(c, "val") || "", 10);
+            props.spc = isNaN(v) ? undefined : v / 20;
+            break;
+          }
           case "w:sz":
             props.size = parseInt(W(c, "val") || "0", 10) / 2 || undefined;
             break;
@@ -313,6 +319,7 @@ class Importer {
     if (props.color) ts.color = props.color;
     if (props.font && props.font !== this.baseFont) ts.fontFamily = props.font;
     if (props.size && props.size !== this.baseSize) ts.fontSize = `${props.size}pt`;
+    if (props.spc) ts.letterSpacing = `${props.spc}pt`;
     if (props.caps) ts.textCase = props.caps;
     if (Object.keys(ts).length) marks.push({ type: "textStyle", attrs: ts });
     const hl = props.highlight || props.shade;
@@ -513,7 +520,7 @@ class Importer {
       const szv = W(kid(kid(pPr, "w:rPr"), "w:sz"), "val");
       if (!hasText(clean) && szv && parseInt(szv, 10) > 0) {
         const f = parseFloat(String(attrs.lineHeight)) || 1;
-        attrs.lineHeight = `${Math.round((parseInt(szv, 10) / 2) * f * 10) / 10}pt`;
+        attrs.lineHeight = `${Math.round((parseInt(szv, 10) / 2) * f * 1.15 * 10) / 10}pt`;
       }
     }
     const level = chain.heading && chain.heading <= 3 ? chain.heading : outline !== undefined && outline <= 2 ? outline + 1 : undefined;
@@ -1204,6 +1211,10 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
           break;
         }
       }
+    }
+    {
+      const st = W(kid(hs, "w:pgNumType"), "start");
+      if (st !== undefined && !isNaN(parseInt(st, 10))) page.startPage = parseInt(st, 10);
     }
     if (page.differentFirstPage && firstFooterRegion) {
       const ff0 = firstFooterRegion;

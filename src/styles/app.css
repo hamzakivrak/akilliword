@@ -300,7 +300,7 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 }
 
 /* sayfa geometrisi (EditorPane değişkenleri) */
-.aw-editor .ProseMirror { padding: var(--pt) var(--pr) var(--pb) var(--pl); width: var(--pw); min-height: var(--ph); box-sizing: border-box; font-family: var(--bf); font-size: var(--bs); line-height: 1.15; }
+.aw-editor .ProseMirror { padding: var(--pt) var(--pr) var(--pb) var(--pl); width: var(--pw); min-height: var(--ph); box-sizing: border-box; font-family: var(--bf); font-size: var(--bs); line-height: var(--lhf, 1.15); }
 .aw-sheet .aw-region-wrap { pointer-events: none; }
 
 /* dipnot ve içindekiler */

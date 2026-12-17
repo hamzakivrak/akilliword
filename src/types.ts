@@ -46,6 +46,7 @@ export interface PageSettings {
   orientation: "portrait" | "landscape";
   margins: { top: number; bottom: number; left: number; right: number }; // cm
   headerDistance: number; // cm
+  startPage?: number; // sayfa numarası başlangıcı (Word pgNumType start; kapak 0 olabilir)
   firstFooterEmpty?: boolean; // ilk sayfanın alt bilgisi bilerek boş (Word: farklı ilk sayfa + boş ilk alt bilgi)
   footerDistance: number; // cm
   differentFirstPage: boolean;
