@@ -55,7 +55,11 @@ jobs:
       - name: APK (debug imzalı, doğrudan kurulabilir)
         run: |
           npx tauri android init --ci
-          npx tauri android build --apk --debug --ci
+          npx tauri android build --apk --debug --ci --target aarch64 armv7
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_STRIP: symbols
+          CARGO_PROFILE_DEV_OPT_LEVEL: s
       - uses: actions/upload-artifact@v4
         with:
           name: akilli-word-apk
