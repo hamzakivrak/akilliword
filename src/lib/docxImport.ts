@@ -20,7 +20,7 @@ interface NumLevel {
   fmt: string;
   text: string;
   start: number;
-  left?: number;
+  left?: number; ind?: XNode; rPr?: XNode; suff?: string; tab?: number;
 }
 interface NumDef {
   levels: Record<number, NumLevel>;
@@ -134,7 +134,24 @@ class Importer {
     return url;
   }
 
+  absOf: Record<string, string> = {};
+  overridden = new Set<string>();
+  themeFonts: Record<string, string> = {};
+  fontOf(n: XNode | undefined): string | undefined {
+    if (!n) return undefined;
+    const th = W(n, "asciiTheme") || W(n, "hAnsiTheme");
+    return (th && this.themeFonts[/^major/.test(th) ? "major" : "minor"]) || W(n, "ascii") || W(n, "hAnsi");
+  }
+
   async init() {
+    {
+      const names = Object.keys(this.zip.files).filter((x) => /^word\/theme\/theme\d*\.xml$/.test(x));
+      const tx = names.length ? await this.text(names[0]) : undefined;
+      for (const k of ["major", "minor"]) {
+        const m = tx?.match(new RegExp(`<a:${k}Font>[\\s\\S]*?<a:latin[^>]*typeface="([^"]+)"`));
+        if (m) this.themeFonts[k] = m[1];
+      }
+    }
     this.rels = parseRels(await this.text("word/_rels/document.xml.rels"));
 
     const stylesXml = await this.text("word/styles.xml");
@@ -154,14 +171,14 @@ class Importer {
         this.styles[id] = { name, type: W(s, "type"), based: W(kid(s, "w:basedOn"), "val"), pPr: kid(s, "w:pPr"), rPr: kid(s, "w:rPr"), tblPr: kid(s, "w:tblPr"), isHeading };
       }
       const fontNode = kid(this.defaultsR, "w:rFonts");
-      this.baseFont = W(fontNode, "ascii") || W(fontNode, "hAnsi");
+      this.baseFont = this.fontOf(fontNode) || "Times New Roman";
       const sz = W(kid(this.defaultsR, "w:sz"), "val");
-      if (sz) this.baseSize = parseInt(sz, 10) / 2;
+      this.baseSize = sz ? parseInt(sz, 10) / 2 : 10;
       // "Normal" stili varsa onun yazı tipi/punto daha doğru
-      const normal = Object.values(this.styles).find((s) => (s.name || "").toLowerCase() === "normal" || (s.name || "").toLowerCase() === "normal (web)");
+      const normal = Object.values(this.styles).find((s) => (s.name || "").toLowerCase() === "normal" );
       if (normal?.rPr) {
         const f2 = kid(normal.rPr, "w:rFonts");
-        const nf = W(f2, "ascii") || W(f2, "hAnsi");
+        const nf = this.fontOf(f2);
         if (nf) this.baseFont = nf;
         const nsz = W(kid(normal.rPr, "w:sz"), "val");
         if (nsz) this.baseSize = parseInt(nsz, 10) / 2;
@@ -180,6 +197,10 @@ class Importer {
             fmt: W(kid(lv, "w:numFmt"), "val") || "decimal",
             text: W(kid(lv, "w:lvlText"), "val") || "",
             start: parseInt(W(kid(lv, "w:start"), "val") || "1", 10),
+            ind: path(lv, "w:pPr/w:ind"),
+            rPr: kid(lv, "w:rPr"),
+            suff: W(kid(lv, "w:suff"), "val"),
+            tab: parseInt(W(path(lv, "w:pPr/w:tabs/w:tab"), "pos") || "0", 10) || undefined,
             left: W(path(lv, "w:pPr/w:ind"), "left") ? parseInt(W(path(lv, "w:pPr/w:ind"), "left")!, 10) : undefined,
           };
         }
@@ -196,6 +217,8 @@ class Importer {
             const so = W(kid(ov, "w:startOverride"), "val");
             if (so && def.levels[il]) def.levels[il].start = parseInt(so, 10);
           }
+          this.absOf[id] = an;
+          if (kids(num, "w:lvlOverride").some((o) => kid(o, "w:startOverride"))) this.overridden.add(id);
           this.numbering[id] = def;
         }
       }
@@ -230,7 +253,7 @@ class Importer {
   }
 
   // ---- run biçimi ----
-  runMarks(rPrs: XNode[], hyperlink?: string): { marks: NonNullable<JNode["marks"]>; vanish: boolean } {
+  runProps(rPrs: XNode[]) {
     const props = {
       bold: undefined as boolean | undefined,
       italic: undefined as boolean | undefined,
@@ -269,7 +292,7 @@ class Importer {
             break;
           }
           case "w:rFonts":
-            props.font = W(c, "ascii") || W(c, "hAnsi") || props.font;
+            props.font = this.fontOf(c) || props.font;
             break;
           case "w:spacing": {
             const v = parseInt(W(c, "val") || "", 10);
@@ -308,6 +331,10 @@ class Importer {
         }
       }
     }
+    return props;
+  }
+  runMarks(rPrs: XNode[], hyperlink?: string): { marks: NonNullable<JNode["marks"]>; vanish: boolean } {
+    const props = this.runProps(rPrs);
     const marks: NonNullable<JNode["marks"]> = [];
     if (props.bold) marks.push({ type: "bold" });
     if (props.italic) marks.push({ type: "italic" });
@@ -329,7 +356,7 @@ class Importer {
   }
 
   // ---- paragraf ----
-  async paragraph(p: XNode, rels: Rels, base: string, ctx: { openComments: string[]; inIns?: { author: string; date: string }; inDel?: { author: string; date: string } }): Promise<{ node: JNode; num?: { numId: string; ilvl: number }; pageBreakBefore: boolean; lastPageBreak: boolean }> {
+  async paragraph(p: XNode, rels: Rels, base: string, ctx: { openComments: string[]; inIns?: { author: string; date: string }; inDel?: { author: string; date: string } }): Promise<{ node: JNode; num?: { info: any; numId: string; ilvl: number; left: number; first: number }; pageBreakBefore: boolean; lastPageBreak: boolean }> {
     const pPr = kid(p, "w:pPr");
     const styleId = W(kid(pPr, "w:pStyle"), "val");
     const chain = this.styleChain(styleId);
@@ -346,6 +373,19 @@ class Importer {
     let line: number | undefined;
     let pageBreakBefore = false;
     let outline: number | undefined;
+    let atLeast: number | undefined;
+    let autoB = false, autoA = false, keepNext = false, keepLines = false, contextual = false;
+    let indentRight = 0;
+    const readInd = (c: XNode) => {
+      const l = W(c, "left") ?? W(c, "start");
+      if (l !== undefined) indentLeft = parseInt(l, 10);
+      const rr = W(c, "right") ?? W(c, "end");
+      if (rr !== undefined) indentRight = parseInt(rr, 10);
+      const f = W(c, "firstLine");
+      if (f !== undefined) { firstLine = parseInt(f, 10); hanging = 0; }
+      const h = W(c, "hanging");
+      if (h !== undefined) { hanging = parseInt(h, 10); firstLine = 0; }
+    };
     for (const pp of allP) {
       for (const c of kids(pp)) {
         switch (c.name) {
@@ -359,23 +399,34 @@ class Importer {
             const l = W(kid(c, "w:ilvl"), "val");
             if (n !== undefined) numId = n === "0" ? undefined : n;
             if (l !== undefined) ilvl = parseInt(l, 10);
+            const li = numId ? this.numbering[numId]?.levels[ilvl]?.ind : undefined;
+            if (li) readInd(li); // numaralandırma düzeyinin girintisi; paragrafın kendi w:ind değeri bunu ezer
             break;
           }
           case "w:ind": {
-            const l = W(c, "left") ?? W(c, "start");
-            if (l !== undefined) indentLeft = parseInt(l, 10);
-            const f = W(c, "firstLine");
-            if (f !== undefined) { firstLine = parseInt(f, 10); hanging = 0; }
-            const h = W(c, "hanging");
-            if (h !== undefined) { hanging = parseInt(h, 10); firstLine = 0; }
+            readInd(c);
             break;
           }
           case "w:spacing": {
             const ln = W(c, "line");
             const rule = W(c, "lineRule");
-            if (ln && (!rule || rule === "auto")) line = parseInt(ln, 10) / 240;
+            if (ln) {
+              const v = parseInt(ln, 10);
+              if (!rule || rule === "auto") { line = v / 240; atLeast = undefined; }
+              else if (rule === "exact") { line = -v / 20; atLeast = undefined; }
+              else { line = 1; atLeast = v / 20; }
+            }
+            const b = W(c, "before"), a = W(c, "after");
+            if (b !== undefined) before = parseInt(b, 10) / 20;
+            if (a !== undefined) after = parseInt(a, 10) / 20;
+            const ba = W(c, "beforeAutospacing"), aa = W(c, "afterAutospacing");
+            if (ba !== undefined) autoB = ba === "1" || ba === "true" || ba === "on";
+            if (aa !== undefined) autoA = aa === "1" || aa === "true" || aa === "on";
             break;
           }
+          case "w:keepNext": keepNext = isOn(c); break;
+          case "w:keepLines": keepLines = isOn(c); break;
+          case "w:contextualSpacing": contextual = isOn(c); break;
           case "w:pageBreakBefore":
             pageBreakBefore = isOn(c);
             break;
@@ -389,10 +440,12 @@ class Importer {
     // run'ları topla
     const content: JNode[] = [];
     let lastPageBreak = false;
+    let wbreak: number | undefined;
     // Başlık paragraflarında stilin kalın/punto değerleri düğümün kendisinden gelir; run'lara işaret olarak yazılmaz.
-    const isHeadingPara = !!((chain.heading && chain.heading <= 3) || (outline !== undefined && outline <= 2));
+    if (autoB) before = 14;
+    if (autoA) after = 14;
     // not: paragraf işareti biçimi (pPr/rPr) metne uygulanmaz
-    const base0 = [...(isHeadingPara ? [] : [...this.cellRPr, ...chain.rPr])];
+    const base0 = [...this.cellRPr, ...chain.rPr];
 
     const pushText = (text: string, rPrs: XNode[], link?: string, track?: { kind: "ins" | "del"; author: string; date: string }) => {
       if (!text) return;
@@ -449,7 +502,8 @@ class Importer {
                   content.push({ type: "hardBreak" });
                 }
               } else if (rc.name === "w:lastRenderedPageBreak") {
-                /* yok say */
+                // Word'ün son çizimde sayfayı başlattığı yer: sayfalamada ipucu olarak kullanılır
+                if (wbreak === undefined) wbreak = content.reduce((a, x) => a + (x.type === "text" ? x.text!.length : 1), 0) + buf.length;
               } else if (rc.name === "w:drawing" || rc.name === "w:pict" || rc.name === "w:object") {
                 flush();
                 const img = await this.drawing(rc, rels, base);
@@ -510,35 +564,79 @@ class Importer {
     if (align) attrs.textAlign = align;
     {
       const ln = line ?? 1;
-      attrs.lineHeight = ln > 0 ? String(Math.round(ln * 100) / 100) : `${Math.round(-ln * 10) / 10}pt`;
+      attrs.lineHeight = ln > 0 ? String(Math.round(ln * 1000) / 1000) : `${Math.round(-ln * 10) / 10}pt`;
       if (after) attrs.spaceAfter = Math.round(after * 10) / 10;
       if (before) attrs.spaceBefore = Math.round(before * 10) / 10;
     }
+    if (atLeast && this.baseSize) {
+      // "en az": yazının doğal yüksekliği daha büyükse o geçerlidir
+      const biggest = Math.max(0, ...clean.map((c) => parseFloat(c.marks?.find((m) => m.type === "textStyle")?.attrs?.fontSize || String(this.baseSize)))) || this.baseSize;
+      if (atLeast > biggest * 1.15) attrs.lineHeight = `${atLeast}pt`;
+    }
     {
-      // boş paragrafın yüksekliğini paragraf işareti yazı boyutu belirler (Word): hücrelerdeki boş satırlar bu yüzden sıkışık kalır
-      const hasText = (ns: JNode[]): boolean => ns.some((n) => (n.type === "text" && !!n.text) || n.type === "image" || n.type === "hardBreak" || (n.content ? hasText(n.content) : false));
-      const szv = W(kid(kid(pPr, "w:rPr"), "w:sz"), "val");
-      if (!hasText(clean) && szv && parseInt(szv, 10) > 0) {
-        const f = parseFloat(String(attrs.lineHeight)) || 1;
-        attrs.lineHeight = `${Math.round((parseInt(szv, 10) / 2) * f * 1.15 * 10) / 10}pt`;
+      // boş paragrafın yüksekliğini paragraf işareti yazı boyutu belirler (Word)
+      let ms: number | undefined;
+      for (const rp of [...base0, ...(kid(pPr, "w:rPr") ? [kid(pPr, "w:rPr")!] : [])]) {
+        const v = W(kid(rp, "w:sz"), "val");
+        if (v) ms = parseInt(v, 10) / 2;
       }
+      if (ms && ms !== this.baseSize) attrs.markSize = ms;
+    }
+    if (wbreak !== undefined) attrs.wbreak = wbreak;
+    if (keepNext) attrs.keepNext = true;
+    if (keepLines) attrs.keepLines = true;
+    if (indentRight > 0) attrs.indentRight = Math.round((indentRight / 567) * 100) / 100;
+    if (numId) attrs.__num = numId;
+    if (autoB || autoA) attrs.__auto = (autoB ? 1 : 0) + (autoA ? 2 : 0);
+    if (contextual) attrs.__ctx = styleId || "Normal";
+    let numInfo: any = null;
+    if (numId && this.numbering[numId]?.levels[ilvl]) {
+      const def = this.numbering[numId];
+      const lv = def.levels[ilvl];
+      const mk = this.runProps([...base0, ...(kid(pPr, "w:rPr") ? [kid(pPr, "w:rPr")!] : []), ...(lv.rPr ? [lv.rPr] : [])]);
+      const first = hanging ? -hanging : firstLine;
+      const sizePx = ((mk.size || this.baseSize || 12) * 4) / 3;
+      const sample = lv.text.replace(/%\d/g, "a");
+      const wLbl = [...sample].reduce((a, ch) => a + (/[.,;:\s)(]/.test(ch) ? 0.28 : /[A-ZÇĞİÖŞÜMW]/.test(ch) ? 0.7 : 0.5), 0) * sizePx * 15; // twip
+      const startTw = indentLeft + first;
+      let stop = 0;
+      if (first < 0) stop = indentLeft;
+      else {
+        const stops: number[] = [];
+        for (const pp of allP) for (const t of kids(kid(pp, "w:tabs"), "w:tab")) { const v = parseInt(W(t, "pos") || "0", 10); if (W(t, "val") === "clear") { const k = stops.indexOf(v); if (k >= 0) stops.splice(k, 1); } else stops.push(v); }
+        if (lv.tab) stops.push(lv.tab);
+        stops.sort((a, b) => a - b);
+        stop = stops.find((x) => x > startTw + wLbl) ?? (Math.floor((startTw + wLbl) / 709) + 1) * 709;
+      }
+      const suff = lv.suff || "tab";
+      const maxL = Math.max(...Object.keys(def.levels).map(Number));
+      const arr = <T,>(f: (l: NumLevel | undefined) => T) => Array.from({ length: maxL + 1 }, (_, k) => f(def.levels[k]));
+      const isB = lv.fmt === "bullet";
+      const glyph: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➤", "\uf0fc": "✓", "\uf02d": "–", o: "◦" };
+      numInfo = {
+        id: this.absOf[numId] && !this.overridden.has(numId) ? "a" + this.absOf[numId] : "n" + numId,
+        lvl: ilvl, texts: arr((l) => (l ? l.text + ((l.suff || "tab") === "space" ? " " : "") : "")), fmts: arr((l) => l?.fmt || "decimal"), starts: arr((l) => l?.start ?? 1),
+        first: Math.round((first / 15) * 10) / 10,
+        gap: suff === "tab" ? Math.max(0, Math.round(((stop - startTw) / 15) * 10) / 10) : 0,
+        left: Math.round((indentLeft / 15) * 10) / 10,
+        ...(mk.bold ? { b: true } : {}), ...(mk.italic ? { i: true } : {}), ...(mk.size && mk.size !== this.baseSize ? { sz: mk.size } : {}), ...(mk.color ? { color: mk.color } : {}),
+        ...(isB ? { bullet: glyph[lv.text] || lv.text || "•" } : {}),
+      };
     }
     const level = chain.heading && chain.heading <= 3 ? chain.heading : outline !== undefined && outline <= 2 ? outline + 1 : undefined;
+    const cm2 = (v: number) => String(Math.round((v / 567) * 1000) / 1000);
+    const indAttrs = () => {
+      const o: Record<string, any> = {};
+      if (indentLeft) o.indent = cm2(indentLeft);
+      const fl = hanging ? -hanging : firstLine;
+      if (fl) o.firstLine = cm2(fl);
+      return o;
+    };
     let node: JNode;
     if (level) {
-      let numStyle: string | undefined;
-      if (numId) {
-        const dfn = this.numbering[numId];
-        const ls = dfn ? listStyleFor(dfn.levels[ilvl], dfn.levels) : "decimal";
-        numStyle = ls === "legal" ? "legal" : /roman/.test(ls) && /^upper/.test(ls) ? "outline" : "simple";
-      }
-      node = { type: "heading", attrs: { level: Math.min(6, level), ...(numStyle ? { numStyle } : {}), ...(align ? { textAlign: align } : {}), lineHeight: attrs.lineHeight, spaceAfter: after ? Math.round(after * 10) / 10 : 0, spaceBefore: before ? Math.round(before * 10) / 10 : 0 }, content: clean };
+      node = { type: "heading", attrs: { ...attrs, ...indAttrs(), level: Math.min(6, level), asIs: true, ...(numInfo ? { num: numInfo } : {}), spaceAfter: attrs.spaceAfter || 0, spaceBefore: attrs.spaceBefore || 0 }, content: clean };
     } else {
-      if (!numId) {
-        if (hanging > 0) attrs.indent = String(Math.max(0, Math.round(((indentLeft - hanging) / 567) * 100) / 100));
-        else if (indentLeft) attrs.indent = String(Math.round((indentLeft / 567) * 100) / 100);
-        if (firstLine) attrs.firstLine = String(Math.round((firstLine / 567) * 100) / 100);
-      }
+      if (!numId) Object.assign(attrs, indAttrs());
       node = { type: "paragraph", ...(Object.keys(attrs).length ? { attrs } : {}), content: clean };
     }
     if (pbIdx >= 0) {
@@ -546,7 +644,7 @@ class Importer {
       const after = content.slice(pbIdx + 1).filter((c) => c.type !== "__pageBreak");
       (node as any).__split = { before, after };
     }
-    return { node, num: numId ? { numId, ilvl } : undefined, pageBreakBefore, lastPageBreak };
+    return { node, num: numId ? { info: numInfo, numId, ilvl, left: indentLeft / 15, first: (hanging ? -hanging : firstLine) / 15 } : undefined, pageBreakBefore, lastPageBreak };
   }
 
   async drawing(d: XNode, rels: Rels, base: string): Promise<JNode | undefined> {
@@ -603,7 +701,7 @@ class Importer {
     if (!v) return undefined;
     if (v === "none" || v === "nil") return "none";
     const sz = parseInt(W(n, "sz") || "4", 10);
-    const px = Math.max(1, Math.round((sz / 6) * 10) / 10);
+    const px = Math.max(0.3, Math.round((sz / 6) * 10) / 10);
     const col = W(n, "color");
     const color = col && col !== "auto" ? "#" + col : "#000000";
     const style = v === "double" ? "double" : v === "dashed" || v === "dashSmallGap" ? "dashed" : v === "dotted" ? "dotted" : "solid";
@@ -644,7 +742,7 @@ class Importer {
       const total = grid.reduce((a, b) => a + b, 0);
       const ind0 = parseInt(W(kid(pr0, "w:tblInd"), "w") || "0", 10) / 15;
       const avail = this.textWidthPx - Math.max(0, ind0);
-      if (!fixed && this.textWidthPx > 0 && total > avail * 1.015 && avail > 100) {
+      if (!fixed && (!wType || wType === "auto") && this.textWidthPx > 0 && total > avail * 1.015 && avail > 100) {
         const f = avail / total;
         for (let i = 0; i < grid.length; i++) grid[i] = Math.max(12, grid[i] * f);
       }
@@ -712,14 +810,14 @@ class Importer {
       const gridAfter = parseInt(W(path(tr, "w:trPr/w:gridAfter"), "val") || "0", 10);
       const blankCell = (span: number, from: number): JNode => ({
         type: "tableCell",
-        attrs: { colspan: span, rowspan: 1, colwidth: Array.from({ length: span }, (_, k) => Math.round(grid[from + k] || 60)), borders: { top: "none", bottom: "none", left: "none", right: "none" } },
-        content: [{ type: "paragraph" }],
+        attrs: { colspan: span, rowspan: 1, colwidth: Array.from({ length: span }, (_, k) => Math.round(grid[from + k] || 60)), padding: "0px", borders: { top: "none", bottom: "none", left: "none", right: "none" } },
+        content: [{ type: "paragraph", attrs: { markSize: 1 } }],
       });
       if (gridBefore > 0) { cells.push(blankCell(gridBefore, 0)); col += gridBefore; }
       const hdrNode = path(tr, "w:trPr/w:tblHeader");
       const isHeaderRow = !!hdrNode && isOn(hdrNode);
       const trH = path(tr, "w:trPr/w:trHeight");
-      const rowH = trH ? Math.round(parseInt(W(trH, "val") || "0", 10) / 15) : 0;
+      const rowH = trH ? Math.round((parseInt(W(trH, "val") || "0", 10) / 15) * 100) / 100 : 0;
       const rowExact = !!trH && W(trH, "hRule") === "exact";
       for (const tc of kids(tr, "w:tc")) {
         const tcPr = kid(tc, "w:tcPr");
@@ -729,7 +827,7 @@ class Importer {
         const attrs: Record<string, any> = { colspan: span, rowspan: 1 };
         const wTw = parseInt(W(kid(tcPr, "w:tcW"), "w") || "0", 10);
         const cw: number[] = [];
-        for (let k = 0; k < span; k++) cw.push(Math.round(grid[col + k] || (wTw / 15 / span) || 100));
+        for (let k = 0; k < span; k++) cw.push(Math.round((grid[col + k] || wTw / 15 / span || 100) * 100) / 100);
         attrs.colwidth = cw;
         const shd = W(kid(tcPr, "w:shd"), "fill");
         if (shd && shd !== "auto") attrs.background = "#" + shd;
@@ -757,8 +855,10 @@ class Importer {
           const v = n ? parseInt(W(n, "w") || "", 10) : NaN;
           if (Number.isFinite(v)) cm[k === "start" ? "left" : k === "end" ? "right" : k] = v;
         }
-        const f = (v: number) => Math.round((v / 15) * 10) / 10;
-        attrs.padding = `${f(cm.top)}px ${f(cm.right)}px ${f(cm.bottom)}px ${f(cm.left)}px`;
+        const f = (v: number) => Math.round((v / 15) * 100) / 100;
+        // Word kenarlık kalınlığını metin genişliğinden düşmez; CSS düşer → yarısını iç boşluktan geri al
+        const hb = (v: string | undefined) => (!v || v === "none" ? 0 : Math.max(1, parseFloat(v) || 0) / 2) * 15;
+        attrs.padding = `${f(cm.top)}px ${f(Math.max(0, cm.right - hb(bd.right)))}px ${f(cm.bottom)}px ${f(Math.max(0, cm.left - hb(bd.left)))}px`;
         const content = await this.blocks(tc, rels, base);
         const cellNode: JNode = { type: isHeaderRow ? "tableHeader" : "tableCell", attrs, content: content.length ? content : [{ type: "paragraph" }] };
         if (vm && (vmVal === undefined || vmVal === "continue")) {
@@ -777,7 +877,7 @@ class Importer {
         col += span;
       }
       if (gridAfter > 0) cells.push(blankCell(gridAfter, col));
-      rows.push({ type: "tableRow", ...(rowH > 8 ? { attrs: { height: rowH, ...(rowExact ? { exact: true } : {}) } } : {}), content: cells });
+      rows.push({ type: "tableRow", attrs: { ...(rowH > 8 ? { height: rowH, ...(rowExact ? { exact: true } : {}) } : {}), ...(kid(kid(tr, "w:trPr"), "w:cantSplit") && isOn(kid(kid(tr, "w:trPr"), "w:cantSplit")!) ? { cantSplit: true } : {}) }, content: cells });
     }
     this.cellPPr = prevPPr;
     this.cellRPr = prevRPr;
@@ -828,14 +928,20 @@ class Importer {
           const lvl = def?.levels[r.num.ilvl];
           const isBullet = lvl?.fmt === "bullet";
           const style = listStyleFor(lvl, def?.levels);
-          const mkItem = (): JNode => ({ type: "listItem", content: [node] });
+          const nm = r.num;
+          // girintiler Word'deki gerçek değerlerle: iç içe listede üst maddeye göre
+          const mkItem = (parentLeft = 0): JNode => {
+            const it: JNode = { type: "listItem", attrs: { left: Math.round((nm.left - parentLeft) * 10) / 10, ...(nm.info ? { num: nm.info } : nm.first > 0 ? { first: Math.round(nm.first * 10) / 10 } : {}) }, content: [node] };
+            (it as any).__abs = nm.left;
+            return it;
+          };
           // Word'deki gibi numaralandırma sayaçları: araya paragraf girse de aynı numId devam eder
           const cnt = (this.counters[r.num.numId] ||= []);
           cnt[r.num.ilvl] = cnt[r.num.ilvl] === undefined ? (lvl?.start ?? 1) : cnt[r.num.ilvl] + 1;
           for (let l = r.num.ilvl + 1; l < 10; l++) cnt[l] = undefined as any;
           const itemNo = cnt[r.num.ilvl];
           if (!cur || cur.numId !== r.num.numId) {
-            const root: JNode = { type: isBullet ? "bulletList" : "orderedList", attrs: { listStyle: style, ...(isBullet ? {} : { start: itemNo }) }, content: [] };
+            const root: JNode = { type: isBullet ? "bulletList" : "orderedList", attrs: { exactIndent: true, listStyle: style, ...(isBullet ? {} : { start: itemNo }) }, content: [] };
             cur = { numId: r.num.numId, root, stack: [{ list: root, level: r.num.ilvl }] };
             out.push(root);
             // başlangıç seviyesi 0'dan büyükse üstüne boş katman gerekmez; düz ekle
@@ -848,12 +954,13 @@ class Importer {
             if (r.num.ilvl > top.level) {
               const parentItem = top.list.content![top.list.content!.length - 1];
               const lv2 = def?.levels[r.num.ilvl];
-              const sub: JNode = { type: lv2?.fmt === "bullet" ? "bulletList" : "orderedList", attrs: { listStyle: listStyleFor(lv2, def?.levels), ...(lv2?.fmt === "bullet" ? {} : { start: itemNo }) }, content: [] };
+              const sub: JNode = { type: lv2?.fmt === "bullet" ? "bulletList" : "orderedList", attrs: { exactIndent: true, listStyle: listStyleFor(lv2, def?.levels), ...(lv2?.fmt === "bullet" ? {} : { start: itemNo }) }, content: [] };
               parentItem.content!.push(sub);
               st.push({ list: sub, level: r.num.ilvl });
-              sub.content!.push(mkItem());
+              sub.content!.push(mkItem((parentItem as any).__abs || 0));
             } else {
-              top.list.content!.push(mkItem());
+              const par = st.length > 1 ? st[st.length - 2].list.content! : null;
+              top.list.content!.push(mkItem(par ? (par[par.length - 1] as any).__abs || 0 : 0));
             }
           }
         } else {
@@ -883,7 +990,25 @@ class Importer {
         }
       }
     }
-    return out.filter((n) => !(n.type === "paragraph" && !n.content?.length && false));
+    // contextualSpacing: aynı biçemli komşu paragraflar arasında boşluk bırakılmaz
+    const flat: JNode[] = [];
+    const walkP = (ns: JNode[]) => { for (const n of ns) { if (n.type === "paragraph" || n.type === "heading") flat.push(n); else if (n.type === "bulletList" || n.type === "orderedList" || n.type === "listItem") { delete (n as any).__abs; walkP(n.content || []); } else flat.push(n); } };
+    walkP(out);
+    flat.forEach((n, i) => {
+      const c = n.attrs?.__ctx;
+      if (!c) return;
+      if (flat[i + 1]?.attrs?.__ctx === c) (n.attrs as any).__noA = 1;
+      if (i > 0 && (flat[i - 1]?.attrs?.__ctx === c || (flat[i - 1]?.attrs as any)?.__was === c)) n.attrs!.spaceBefore = 0;
+      (n.attrs as any).__was = c;
+    });
+    // otomatik (HTML) aralık: komşu iki aralığın toplamı değil, büyüğü geçerlidir
+    flat.forEach((n, i) => {
+      const a: any = n.attrs, b: any = flat[i + 1]?.attrs;
+      if (a && b && a.__num && a.__num === b.__num) { if ((a.__auto || 0) & 2) a.spaceAfter = 0; if ((b.__auto || 0) & 1) b.spaceBefore = 0; }
+      else if (a && b && (a.__auto || 0) & 2 && (b.__auto || 0) & 1) b.spaceBefore = Math.max(0, (b.spaceBefore || 0) - (a.spaceAfter || 0));
+    });
+    for (const n of flat) if (n.attrs) { const x: any = n.attrs; delete x.__auto; delete x.__num; if (x.__noA) x.spaceAfter = 0; delete x.__ctx; delete x.__noA; delete x.__was; }
+    return out;
   }
 }
 
@@ -1057,9 +1182,9 @@ function regionFromXml(root: XNode | undefined, importer: Importer, rels: Rels, 
       const blocks = await importer.blocks(wrapper, rels, base);
       const hasContent = (b: JNode): boolean => b.type === "image" || b.type === "table" || (b.type === "text" && !!b.text?.trim()) || (b.content || []).some(hasContent);
       if (blocks.some(hasContent)) {
-        // üst bilgide gövde boşlukları olmasın: yalnız sondaki boş paragrafları at
-        while (blocks.length > 1 && !hasContent(blocks[blocks.length - 1])) blocks.pop();
+        // sondaki boş paragraflar da Word'de yükseklik kaplar; gövdenin başladığı yeri belirler
         r.blocks = blocks;
+        if (importer.baseSize) r.fontSize = importer.baseSize;
       }
     } catch {
       /* eski alan modeli kullanılır */
@@ -1131,7 +1256,7 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
     }
     const mar = kid(sect, "w:pgMar");
     if (mar) {
-      const g = (k: string, d: number) => Math.round(twipToCm(parseInt(W(mar, k) || String(d), 10)) * 100) / 100;
+      const g = (k: string, d: number) => Math.round(twipToCm(parseInt(W(mar, k) || String(d), 10)) * 1000) / 1000;
       page.margins = { top: Math.abs(g("top", 1417)), bottom: Math.abs(g("bottom", 1417)), left: g("left", 1417), right: g("right", 1417) };
       if (g("top", 1417) < 0) page.exactTop = true; // Word'de negatif üst boşluk = tam değer
       if (g("bottom", 1417) < 0) page.exactBottom = true;
@@ -1149,7 +1274,7 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
         const disp = W(pb, "display");
         page.border = {
           style: val === "double" ? "double" : val === "dashed" || val === "dashSmallGap" ? "dashed" : val === "dotted" ? "dotted" : val === "thick" ? "thick" : "single",
-          widthPx: Math.max(1, Math.round(((sz / 8) * 96) / 72)),
+          widthPx: Math.max(1, Math.round((((val === "double" ? 3 : 1) * sz) / 8) * (96 / 72))),
           color: col && col !== "auto" ? "#" + col : "#000000",
           spacePt: parseInt(W(side, "space") || "24", 10),
           offsetFrom: W(pb, "offsetFrom") === "text" ? "text" : "page",
@@ -1216,6 +1341,8 @@ export async function importDocx(data: ArrayBuffer | Uint8Array): Promise<Import
       const st = W(kid(hs, "w:pgNumType"), "start");
       if (st !== undefined && !isNaN(parseInt(st, 10))) page.startPage = parseInt(st, 10);
     }
+    // 'ilk sayfa farklı' işaretli ama ilk sayfa alt bilgisi tanımsızsa Word orayı boş bırakır
+    if (page.differentFirstPage && !firstFooterRegion) page.firstFooterEmpty = true;
     if (page.differentFirstPage && firstFooterRegion) {
       const ff0 = firstFooterRegion;
       const empty = !(ff0.left || ff0.center || ff0.right || ff0.image || ff0.title || ff0.subtitle || (ff0.blocks && ff0.blocks.length));

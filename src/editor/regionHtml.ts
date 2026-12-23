@@ -2,6 +2,7 @@ import { getSchema } from "@tiptap/core";
 import { DOMSerializer, Node as PMNode } from "@tiptap/pm/model";
 import type { JNode, Region } from "../types";
 import { expandTokens } from "../lib/units";
+import { strutStyle } from "../lib/fontMetrics";
 import { buildExtensions } from "./extensions";
 
 let schemaCache: any = null;
@@ -12,9 +13,22 @@ export function regionBlocksHtml(blocks: JNode[], pageNo: number, total: number,
   try {
     const sc = schema();
     const doc = PMNode.fromJSON(sc, { type: "doc", content: blocks });
-    const frag = DOMSerializer.fromSchema(sc).serializeFragment(doc.content, { document });
+    const base = DOMSerializer.fromSchema(sc);
+    const wrap = (name: string) => (n: any) => {
+      const spec: any = (base.nodes as any)[name](n);
+      const st = strutStyle(n);
+      if (!st || !Array.isArray(spec)) return spec;
+      const hasA = spec[1] && typeof spec[1] === "object" && !Array.isArray(spec[1]) && !(spec[1] as any).nodeType;
+      const at: any = hasA ? { ...spec[1] } : {};
+      at.style = (at.style ? at.style + ";" : "") + st;
+      return [spec[0], at, ...spec.slice(hasA ? 2 : 1)];
+    };
+    const ser = new DOMSerializer({ ...base.nodes, paragraph: wrap("paragraph") as any, heading: wrap("heading") as any }, base.marks);
+    const frag = ser.serializeFragment(doc.content, { document });
     const box = document.createElement("div");
     box.appendChild(frag);
+    // boş paragraflar da (Word'deki gibi) bir satır yer kaplar
+    box.querySelectorAll("p,h1,h2,h3,h4,h5,h6").forEach((p) => { if (!p.childNodes.length) p.appendChild(document.createElement("br")); });
     const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     let n: Node | null;
     while ((n = w.nextNode())) n.nodeValue = expandTokens(n.nodeValue || "", pageNo, total, title);

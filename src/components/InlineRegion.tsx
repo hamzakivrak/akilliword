@@ -103,7 +103,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     selectPrevImage();
   };
   return (
-    <div className="aw-inline-region" ref={innerRef} style={{ fontSize: fs + "pt", color: region.color || undefined }}>
+    <div className="aw-inline-region" ref={innerRef} style={{ fontSize: fs + "pt", ["--bs" as any]: fs + "pt", color: region.color || undefined }}>
       <div className="aw-inline-edwrap"><EditorContent editor={ed} /></div>
       <div className={"aw-ir-bar" + (kind === "footer" ? " up" : "")} onMouseDown={(e) => { if (!["INPUT", "SELECT", "OPTION", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) e.preventDefault(); }}>
         {B("K", () => chain().toggleBold().run(), "Kalın", ed.isActive("bold"))}

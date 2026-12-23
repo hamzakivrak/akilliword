@@ -10,6 +10,7 @@ import { chooseFromPopup, PopupState } from "../editor/variables";
 import { repaste } from "../editor/paste";
 import { autoFitTable, currentTable } from "../editor/tables";
 import { regionOnPage } from "../lib/regionPages";
+import { naturalLH } from "../lib/fontMetrics";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
 import { installTouch } from "../editor/touch";
@@ -40,18 +41,6 @@ export interface PaneProps {
 const GAP = 24;
 
 // sekmeler arası geçişte yakınlaştırma düzeyi korunur
-/** Word'de "tek" satır aralığı = yazı tipinin doğal satır yüksekliği (em cinsinden). */
-function naturalLH(font: string): number {
-  const f = (font || "").toLowerCase();
-  if (/calibri|carlito/.test(f)) return 1.22;
-  if (/cambria/.test(f)) return 1.17;
-  if (/verdana/.test(f)) return 1.215;
-  if (/tahoma/.test(f)) return 1.207;
-  if (/courier/.test(f)) return 1.133;
-  if (/segoe/.test(f)) return 1.33;
-  if (/georgia/.test(f)) return 1.136;
-  return 1.15; // Times New Roman, Arial, Liberation
-}
 const zoomMem: Record<string, number | "fit"> = {};
 
 function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, onClick, kind }: { region: Region; pageNo: number; total: number; title: string; numLabel: string | null; numCol: "left" | "center" | "right" | null; innerRef?: (el: HTMLDivElement | null) => void; onClick: () => void; kind: string }) {
@@ -61,7 +50,7 @@ function RegionView({ region, pageNo, total, title, numLabel, numCol, innerRef, 
     if (numLabel && numCol === c) return base ? base + "\n" + numLabel : numLabel;
     return base;
   };
-  const style: React.CSSProperties = { fontSize: region.fontSize + "pt", color: region.color || undefined };
+  const style: React.CSSProperties = { fontSize: region.fontSize + "pt", ["--bs" as any]: region.fontSize + "pt", color: region.color || undefined };
   const bodyHtml = region.blocks && region.blocks.length ? regionBlocksHtml(region.blocks, pageNo, total, title) : null;
   const jc = region.imageAlign === "center" ? "center" : region.imageAlign === "right" ? "flex-end" : "flex-start";
   return (
@@ -220,8 +209,9 @@ export default function EditorPane(props: PaneProps) {
   const mR = cmToPx(page.margins.right);
   const mT = page.exactTop ? cmToPx(page.margins.top) : Math.max(cmToPx(page.margins.top), hdrH.top > 0 ? cmToPx(page.headerDistance) + hdrH.top : 0);
   const mB = page.exactBottom ? cmToPx(page.margins.bottom) : Math.max(cmToPx(page.margins.bottom), hdrH.bottom > 0 ? cmToPx(page.footerDistance) + hdrH.bottom : 0);
-  // ilk sayfanın üst bilgisi daha yüksekse yalnız 1. sayfanın içeriği o kadar aşağıdan başlar
-  const firstExtra = !page.exactTop && page.differentFirstPage && pages > 1 && hdrH.first > 0 ? Math.max(0, Math.round(cmToPx(page.headerDistance) + hdrH.first - mT)) : 0;
+  // ilk sayfa farklıysa kendi üst/alt bilgisinin yüksekliğine göre başlar/biter (Word gibi)
+  const mT1 = page.exactTop || !page.differentFirstPage ? mT : Math.max(cmToPx(page.margins.top), hdrH.first > 0 ? cmToPx(page.headerDistance) + hdrH.first : 0);
+  const mB1 = page.exactBottom || !(page.differentFirstPage && page.firstFooterEmpty) ? mB : cmToPx(page.margins.bottom);
   const contentH = Math.max(100, H - mT - mB);
   const stride = H + GAP;
   const scale = zoom === "fit" ? Math.max(0.3, Math.min(1.25, (box.w - 24) / W)) : zoom;
@@ -348,10 +338,10 @@ export default function EditorPane(props: PaneProps) {
   useEffect(() => {
     const e: any = editor;
     if (!e) return;
-    e.storage.pagination.layout = { contentH, marginTop: mT, marginBottom: mB, gap: GAP, scale };
+    e.storage.pagination.layout = { contentH, marginTop: mT, marginBottom: mB, gap: GAP, scale, firstTop: mT1, firstBottom: mB1 };
     e.storage.pagination.onPages = (n: number) => setPages(n);
     refreshPages();
-  }, [editor, contentH, mT, mB, scale, W, refreshPages]);
+  }, [editor, contentH, mT, mB, mT1, mB1, scale, W, refreshPages]);
 
   useEffect(() => {
     const e: any = editor;
@@ -485,7 +475,7 @@ export default function EditorPane(props: PaneProps) {
             <RegionView kind={first ? "first" : "header"} region={hdr} pageNo={dn} total={total} title={titleNoExt} numLabel={numInHeader ? label : null} numCol={numCol} innerRef={(el) => (regionEls.current[hk] = el)} onClick={() => setEditing({ kind: first ? "first" : "header", sheet: i })} />
             )}
           </div>
-          <div className="aw-region-wrap" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
+          <div className="aw-region-wrap foot" style={{ position: "absolute", left: mL, right: mR, bottom: cmToPx(page.footerDistance) }}>
             {editing && editing.sheet === i && editing.kind === "footer" ? (
               <InlineRegion scale={scale} region={page.footer} kind="footer" showFirstToggle={false} diffFirst={page.differentFirstPage} innerRef={(el) => (regionEls.current[fk] = el)}
                 onSave={(r) => { props.onPage(tab.id, { footer: r } as any); setEditing(null); }}
@@ -502,8 +492,7 @@ export default function EditorPane(props: PaneProps) {
   }, [pages, page, W, H, mL, mR, titleNoExt, total, editing]);
 
   const fontStyle = {
-    "--pt": mT + "px",
-    "--aw-first-extra": firstExtra + "px",
+    "--pt": mT1 + "px",
     "--pb": mB + "px",
     "--pl": mL + "px",
     "--pr": mR + "px",

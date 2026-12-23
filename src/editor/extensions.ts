@@ -15,6 +15,8 @@ import { TrackChanges } from "./review";
 import { Variables } from "./variables";
 import { PasteTools } from "./paste";
 import { Pagination } from "./pagination";
+import { WordNumbering } from "./numbering";
+import { LineStrut } from "./strut";
 import { Footnote, Toc } from "./notes";
 
 export function buildExtensions() {
@@ -40,6 +42,8 @@ export function buildExtensions() {
     Shape,
     PageBreak,
     ParagraphAttrs,
+    LineStrut,
+    WordNumbering,
     ListTools,
     CommentMark,
     InsertionMark,

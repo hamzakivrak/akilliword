@@ -90,7 +90,7 @@ export const AwTable = Table.extend({
       sep: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-sep") ? true : null), renderHTML: (a: any) => (a.sep ? { "data-sep": "1" } : {}) },
     };
   },
-}).configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 36, allowTableNodeSelection: true });
+}).configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 10, allowTableNodeSelection: true });
 export const AwTableRow = TableRow.extend({
   addAttributes() {
     return {
@@ -103,6 +103,7 @@ export const AwTableRow = TableRow.extend({
         },
         renderHTML: (a: any) => (a.height ? { "data-h": a.height, style: `height:${a.height}px` } : {}),
       },
+      cantSplit: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-cs") ? true : null), renderHTML: (a: any) => (a.cantSplit ? { "data-cs": "1" } : {}) },
       exact: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-hexact") ? true : null), renderHTML: (a: any) => (a.exact ? { "data-hexact": "1" } : {}) },
     };
   },

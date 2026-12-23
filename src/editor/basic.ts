@@ -92,8 +92,24 @@ export const ParagraphAttrs = Extension.create({
           lineHeight: {
             default: null,
             parseHTML: (el: HTMLElement) => el.style.lineHeight || null,
-            renderHTML: (a: any) => (a.lineHeight ? { style: /^[\d.]+$/.test(String(a.lineHeight)) ? `line-height:calc(${a.lineHeight} * var(--lhf, 1.15))` : `line-height:${a.lineHeight}` } : {}),
+            renderHTML: (a: any) => (a.lineHeight ? { style: /^[\d.]+$/.test(String(a.lineHeight)) ? `line-height:calc(${a.lineHeight} * var(--lhf, 1.149))` : `line-height:${a.lineHeight}` } : {}),
           },
+          // boş paragrafın yüksekliğini belirleyen punto (Word: paragraf işareti boyutu)
+          markSize: {
+            default: null,
+            parseHTML: (el: HTMLElement) => num(el.getAttribute("data-ms")),
+            renderHTML: (a: any) => (a.markSize ? { "data-ms": a.markSize } : {}),
+          },
+          // sağ girinti (cm)
+          indentRight: {
+            default: null,
+            parseHTML: (el: HTMLElement) => num(el.style.marginRight),
+            renderHTML: (a: any) => (a.indentRight ? { style: `margin-right:${a.indentRight}cm` } : {}),
+          },
+          // Word'ün bu paragrafta sayfa başlattığı karakter konumu (sayfalama ipucu; bölünen yeni paragrafa geçmez)
+          wbreak: { default: null, keepOnSplit: false, parseHTML: () => null, renderHTML: () => ({}) },
+          keepNext: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-kn") ? true : null), renderHTML: (a: any) => (a.keepNext ? { "data-kn": "1" } : {}) },
+          keepLines: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-kl") ? true : null), renderHTML: (a: any) => (a.keepLines ? { "data-kl": "1" } : {}) },
           indent: {
             default: null,
             parseHTML: (el: HTMLElement) => num(el.style.marginLeft),
@@ -127,6 +143,8 @@ export const ParagraphAttrs = Extension.create({
       {
         types: ["heading"],
         attributes: {
+          // Word'den gelen başlık: programın başlık görünümü değil, belgenin kendi biçimi geçerlidir
+          asIs: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-asis") ? true : null), renderHTML: (a: any) => (a.asIs ? { "data-asis": "1" } : {}) },
           numStyle: {
             default: null,
             parseHTML: (el: HTMLElement) => el.getAttribute("data-num"),
@@ -135,8 +153,17 @@ export const ParagraphAttrs = Extension.create({
         },
       },
       {
+        types: ["listItem"],
+        attributes: {
+          // Word'deki gerçek girinti (px, üst maddeye göre) ve ilk satır farkı
+          left: { default: null, parseHTML: (el: HTMLElement) => (el.hasAttribute("data-l") ? Number(el.getAttribute("data-l")) : null), renderHTML: (a: any) => (a.left !== null && a.left !== undefined ? { "data-l": a.left, style: `margin-left:${a.left}px` } : {}) },
+          first: { default: null, parseHTML: (el: HTMLElement) => (el.hasAttribute("data-f") ? Number(el.getAttribute("data-f")) : null), renderHTML: (a: any) => (a.first ? { "data-f": a.first, style: `--aw-lf:${a.first}px` } : {}) },
+        },
+      },
+      {
         types: ["bulletList", "orderedList"],
         attributes: {
+          exactIndent: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-xi") ? true : null), renderHTML: (a: any) => (a.exactIndent ? { "data-xi": "1" } : {}) },
           listStyle: {
             default: null,
             parseHTML: (el: HTMLElement) => el.getAttribute("data-list-style"),
@@ -236,6 +263,30 @@ export function innermostList(state: any): { pos: number; node: any; depth: numb
   return null;
 }
 
+/** Liste biçimi elle değiştirilince Word'den gelen sabit numara/girinti bırakılır. */
+function clearWordNum(tr: any, cur: { pos: number; node: any }) {
+  cur.node.forEach((it: any, off: number) => {
+    if (it.attrs.num || it.attrs.left !== null || it.attrs.first) tr.setNodeMarkup(cur.pos + 1 + off, undefined, { ...it.attrs, num: null, left: null, first: null });
+  });
+}
+
+/** Word numaralı listede imlecin bulunduğu maddeden itibaren yeni sayaç başlatır. */
+function renumWord(tr: any, cur: { pos: number; node: any }, at: number, start: number): boolean {
+  let on = false, any = false;
+  const id = "r" + Date.now().toString(36);
+  cur.node.forEach((it: any, off: number) => {
+    const p = cur.pos + 1 + off;
+    if (at >= p && at < p + it.nodeSize) on = true;
+    const I = it.attrs.num;
+    if (!on || !I) return;
+    any = true;
+    const starts = [...I.starts];
+    starts[I.lvl] = start;
+    tr.setNodeMarkup(p, undefined, { ...it.attrs, num: { ...I, id, starts } });
+  });
+  return any;
+}
+
 /** Çok düzeyli stiller (1.1, anahat) alt listelere otomatik taşınır; numaralama karışmaz. */
 const normalizeKey = new PluginKey("awListNormalize");
 
@@ -245,23 +296,19 @@ export const ListTools = Extension.create({
     return {
       setListStyle:
         (style: string, kind: "bullet" | "ordered") =>
-        ({ state, tr, dispatch, chain, editor }: any) => {
-          let cur = innermostList(state);
+        ({ tr, dispatch, chain, state }: any) => {
           const wantType = kind === "ordered" ? "orderedList" : "bulletList";
-          if (!cur || cur.node.type.name !== wantType) {
-            const ok = kind === "ordered" ? chain().focus().toggleOrderedList().run() : chain().focus().toggleBulletList().run();
+          const type = state.schema.nodes[wantType];
+          if (!innermostList({ selection: tr.selection })) {
+            const ok = kind === "ordered" ? chain().toggleOrderedList().run() : chain().toggleBulletList().run();
             if (!ok) return false;
-            cur = innermostList(editor.state);
-            if (!cur) return false;
-            const t2 = editor.state.tr;
-            t2.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, listStyle: style });
-            editor.view.dispatch(t2);
-            return true;
           }
-          if (dispatch) {
-            tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, listStyle: style });
-            dispatch(tr);
-          }
+          if (!dispatch) return true;
+          // iç içe listede yalnız imlecin bulunduğu düzey değişir
+          const cur = innermostList({ selection: tr.selection });
+          if (!cur) return false;
+          tr.setNodeMarkup(cur.pos, type, { ...cur.node.attrs, listStyle: style, exactIndent: null });
+          clearWordNum(tr, cur);
           return true;
         },
       restartNumbering:
@@ -269,7 +316,7 @@ export const ListTools = Extension.create({
         ({ state, tr, dispatch }: any) => {
           const cur = innermostList(state);
           if (!cur || cur.node.type.name !== "orderedList") return false;
-          if (dispatch) dispatch(tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: 1 }));
+          if (dispatch) { if (!renumWord(tr, cur, state.selection.from, 1)) tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: 1 }); dispatch(tr); }
           return true;
         },
       setListStart:
@@ -277,7 +324,7 @@ export const ListTools = Extension.create({
         ({ state, tr, dispatch }: any) => {
           const cur = innermostList(state);
           if (!cur || cur.node.type.name !== "orderedList") return false;
-          if (dispatch) dispatch(tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: Math.max(0, Math.round(n)) }));
+          if (dispatch) { if (!renumWord(tr, cur, state.selection.from, Math.max(0, Math.round(n)))) tr.setNodeMarkup(cur.pos, undefined, { ...cur.node.attrs, start: Math.max(0, Math.round(n)) }); dispatch(tr); }
           return true;
         },
       /** Aynı düzeydeki önceki numaralı listeden devam eder. `which` = kaç liste geriye (1 = hemen önceki). */

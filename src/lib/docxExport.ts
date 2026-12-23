@@ -25,6 +25,7 @@ import {
   InsertedTextRun,
   LevelFormat,
   LineRuleType,
+  PageBreak,
   PageNumber,
   PageOrientation,
   Paragraph,
@@ -354,7 +355,11 @@ function paragraphOpts(node: JNode, extra: { numbering?: { reference: string; le
   if (Object.keys(sp).length) o.spacing = sp;
   const left = (a.indent ? Math.round(parseFloat(a.indent) * 567) : 0) + (extra.left || 0);
   const first = a.firstLine ? Math.round(parseFloat(a.firstLine) * 567) : 0;
-  if (left || first) o.indent = { left: left || undefined, firstLine: first || undefined };
+  const right = a.indentRight ? Math.round(parseFloat(a.indentRight) * 567) : 0;
+  if (left || first || right) o.indent = { left: left || undefined, right: right || undefined, ...(first < 0 ? { hanging: -first } : { firstLine: first || undefined }) };
+  if (a.keepNext) o.keepNext = true;
+  if (a.keepLines) o.keepLines = true;
+  if (a.markSize) o.run = { size: Math.round(Number(a.markSize) * 2) };
   if (extra.numbering) o.numbering = extra.numbering;
   return o;
 }
@@ -366,10 +371,47 @@ function cellText(n: JNode): string {
 
 async function blocks(nodes: JNode[] | undefined, ctx: Ctx, opts: { fx?: CellFx; listLeft?: number } = {}): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = [];
-  for (const node of nodes || []) {
+  const all = nodes || [];
+  for (let i = 0; i < all.length; i++) {
+    const node = all[i];
+    // [paragraf][sayfa sonu][paragraf] ve biri boşsa: Word'deki gibi tek paragraf içinde sayfa sonu (fazladan boş satır/sayfa oluşmaz)
+    const nx = all[i + 2];
+    if (!ctx.pendingPageBreak && node.type === "paragraph" && all[i + 1]?.type === "pageBreak" && nx?.type === "paragraph" && (!node.content?.length || !nx.content?.length)) {
+      const o = paragraphOpts(node.content?.length ? node : nx.content?.length ? nx : node, { left: opts.listLeft });
+      out.push(new Paragraph({ ...o, children: [...inlineChildren(node.content, ctx, opts.fx), new PageBreak(), ...inlineChildren(nx.content, ctx, opts.fx)] }));
+      i += 2;
+      continue;
+    }
+    // iki tablo arka arkaya gelirse Word birleştirir: araya yer kaplamayan gizli paragraf konur
+    if (node.type === "table" && out[out.length - 1] instanceof Table)
+      out.push(new Paragraph({ spacing: { line: 2, lineRule: LineRuleType.EXACT, before: 0, after: 0 }, run: { size: 2, vanish: true }, children: [] } as any));
     out.push(...(await block(node, ctx, opts)));
   }
   return out;
+}
+
+/** Word'den gelen numaralandırma: tanım bir kez yazılır, paragraflar ona bağlanır (A.1. gibi etiketler korunur). */
+function wordNum(I: any, ctx: Ctx): { numbering: { reference: string; level: number }; indent: any; tabStops?: any[] } {
+  const reg: Map<string, any> = ((ctx as any).wnum ||= new Map());
+  let d = reg.get(I.id);
+  const F: Record<string, any> = { lowerLetter: LevelFormat.LOWER_LETTER, upperLetter: LevelFormat.UPPER_LETTER, lowerRoman: LevelFormat.LOWER_ROMAN, upperRoman: LevelFormat.UPPER_ROMAN, bullet: LevelFormat.BULLET, none: LevelFormat.NONE };
+  if (!d) {
+    d = { reference: `wnum-${reg.size + 1}`, levels: I.texts.map((t: string, k: number) => ({ level: k, format: F[I.fmts[k]] || LevelFormat.DECIMAL, text: I.fmts[k] === "bullet" ? "•" : t || `%${k + 1}.`, start: I.starts[k] ?? 1, alignment: AlignmentType.LEFT })) };
+    reg.set(I.id, d);
+    ctx.numbering.push(d);
+  }
+  const L = d.levels[I.lvl];
+  if (L && !L.done) {
+    L.done = true;
+    if (I.bullet) L.text = I.bullet;
+    L.style = { run: { bold: !!I.b, italics: !!I.i, ...(I.sz ? { size: Math.round(I.sz * 2) } : {}), ...(I.color && cssColorToHex(I.color) ? { color: cssColorToHex(I.color) } : {}) }, paragraph: { indent: { left: Math.round((I.left || 0) * 15), ...(I.first < 0 ? { hanging: Math.round(-I.first * 15) } : { firstLine: Math.round(I.first * 15) }) } } };
+  }
+  const left = Math.round((I.left || 0) * 15), first = Math.round(I.first * 15);
+  return {
+    numbering: { reference: d.reference, level: I.lvl },
+    indent: { left, ...(first < 0 ? { hanging: -first } : { firstLine: first }) },
+    ...(first >= 0 && I.gap ? { tabStops: [{ type: TabStopType.LEFT, position: left + first + Math.round(I.gap * 15) }] } : {}),
+  };
 }
 
 async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: number } = {}): Promise<(Paragraph | Table)[]> {
@@ -390,6 +432,11 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
         const hc: number[] = ((ctx as any).hc ||= [0, 0, 0]);
         const num = nextHeadNumber(hc, lvl, node.attrs.numStyle);
         if (num) kids.unshift(new TextRun({ text: num + " " }));
+      }
+      if (node.attrs?.num) Object.assign(o, wordNum(node.attrs.num, ctx));
+      if (node.attrs?.asIs) {
+        // belgenin kendi biçimi: başlık stili yerine ana hat düzeyi (içindekiler yine çalışır)
+        return [new Paragraph(withBreak({ ...o, outlineLevel: lvl - 1, children: kids }))];
       }
       return [new Paragraph(withBreak({ ...o, heading: HEADINGS[lvl - 1], children: kids }))];
     }
@@ -512,7 +559,9 @@ async function list(node: JNode, ctx: Ctx, depth: number, anc: ListAnc | undefin
         const o = paragraphOpts(child);
         const pb = ctx.pendingPageBreak;
         ctx.pendingPageBreak = false;
-        out.push(new Paragraph({ ...o, ...(pb ? { pageBreakBefore: true } : {}), numbering: { reference: ref, level }, children: inlineChildren(child.content, ctx, opts.fx) }));
+        const wn = item.attrs?.num ? wordNum(item.attrs.num, ctx) : null;
+        if (wn) out.push(new Paragraph({ ...o, ...wn, indent: { ...wn.indent, ...(o.indent?.right ? { right: o.indent.right } : {}) }, ...(pb ? { pageBreakBefore: true } : {}), children: inlineChildren(child.content, ctx, opts.fx) }));
+        else out.push(new Paragraph({ ...o, ...(pb ? { pageBreakBefore: true } : {}), numbering: { reference: ref, level }, children: inlineChildren(child.content, ctx, opts.fx) }));
         first = false;
       } else {
         out.push(...(await block(child, ctx, { ...opts, listLeft: (opts.listLeft || 0) + 720 + depth * 540 })));
@@ -554,7 +603,7 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
   const fill = unknownCount > 0 ? Math.max(40, (textPx - knownSum) / unknownCount) : 0;
   let colPx = widthsPx.map((w) => w ?? fill);
   const sum = colPx.reduce((a, b) => a + b, 0);
-  if (sum > textPx) colPx = colPx.map((w) => (w * textPx) / sum);
+  if (sum > textPx * 1.12) colPx = colPx.map((w) => (w * textPx) / sum);
   const colTw = colPx.map((w) => Math.round(w * 15));
 
   const trs: TableRow[] = [];
@@ -602,16 +651,17 @@ async function table(node: JNode, ctx: Ctx): Promise<Table> {
           borders: a.borders ? { top: cssB(a.borders.top), bottom: cssB(a.borders.bottom), left: cssB(a.borders.left), right: cssB(a.borders.right) } : { top: border, bottom: border, left: border, right: border },
           ...(a.padding
             ? (() => {
-                const pv = String(a.padding).split(/\s+/).map((x) => Math.round(parseFloat(x) * 15) || 0);
+                const pv = String(a.padding).split(/\s+/).map((x) => parseFloat(x) * 15 || 0);
+                const hb = (v?: string) => (a.borders && v && v !== "none" ? Math.max(1, parseFloat(v) || 0) * 7.5 : 0); // içe aktarırken düşülen yarım kenarlık
                 const [t, r2, b2, l] = [pv[0] ?? 0, pv[1] ?? pv[0] ?? 0, pv[2] ?? pv[0] ?? 0, pv[3] ?? pv[1] ?? pv[0] ?? 0];
-                return { margins: { top: t, bottom: b2, left: l, right: r2 } };
+                return { margins: { top: Math.round(t), bottom: Math.round(b2), left: Math.round(l + hb(a.borders?.left) - 1), right: Math.round(r2 + hb(a.borders?.right) - 1) } };
               })()
             : {}),
         } as any)
       );
     }
     const isHeaderRow = r === 0 && (rowsJ[r].content || []).length > 0 && (rowsJ[r].content || []).every((c) => c.type === "tableHeader");
-    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}), ...(rowsJ[r].attrs?.height ? { height: { value: Math.round(Number(rowsJ[r].attrs!.height) * 15), rule: rowsJ[r].attrs?.exact ? HeightRule.EXACT : HeightRule.ATLEAST } } : {}) }));
+    trs.push(new TableRow({ children: cells, ...(isHeaderRow ? { tableHeader: true } : {}), ...(rowsJ[r].attrs?.cantSplit ? { cantSplit: true } : {}), ...(rowsJ[r].attrs?.height ? { height: { value: Math.round(Number(rowsJ[r].attrs!.height) * 15), rule: rowsJ[r].attrs?.exact ? HeightRule.EXACT : HeightRule.ATLEAST } } : {}) }));
   }
   return new Table({
     rows: trs,
@@ -880,7 +930,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
     numbering: ctx.numbering.length ? { config: ctx.numbering } : undefined,
     styles: {
       default: {
-        document: { run: { font, size: Math.round(base * 2) }, paragraph: { spacing: { line: 276, after: 0 } } },
+        document: { run: { font, size: Math.round(base * 2) }, paragraph: { spacing: { line: 240, after: 0 } } },
         heading1: { run: { font, size: headSize(1.5), bold: true, color: "000000" }, paragraph: { spacing: { before: 240, after: 120 } } },
         heading2: { run: { font, size: headSize(1.25), bold: true, color: "000000" }, paragraph: { spacing: { before: 200, after: 100 } } },
         heading3: { run: { font, size: headSize(1.1), bold: true, color: "000000" }, paragraph: { spacing: { before: 160, after: 80 } } },
@@ -899,7 +949,7 @@ export async function buildDocx(input: ExportInput, opts: ExportOptions = {}): P
               ? {
                   borders: (() => {
                     const b = page.border!;
-                    const side = { style: b.style === "double" ? BorderStyle.DOUBLE : b.style === "dashed" ? BorderStyle.DASHED : b.style === "dotted" ? BorderStyle.DOTTED : b.style === "thick" ? BorderStyle.THICK : BorderStyle.SINGLE, size: Math.max(2, Math.round((b.widthPx * 72 / 96) * 8)), color: cssColorToHex(b.color) || "000000", space: Math.round(b.spacePt) };
+                    const side = { style: b.style === "double" ? BorderStyle.DOUBLE : b.style === "dashed" ? BorderStyle.DASHED : b.style === "dotted" ? BorderStyle.DOTTED : b.style === "thick" ? BorderStyle.THICK : BorderStyle.SINGLE, size: Math.max(2, Math.round(((b.widthPx * 72) / 96 / (b.style === "double" ? 3 : 1)) * 8)), color: cssColorToHex(b.color) || "000000", space: Math.round(b.spacePt) };
                     return {
                       pageBorders: { display: b.display === "firstPage" ? PageBorderDisplay.FIRST_PAGE : b.display === "notFirst" ? PageBorderDisplay.NOT_FIRST_PAGE : PageBorderDisplay.ALL_PAGES, offsetFrom: b.offsetFrom === "text" ? PageBorderOffsetFrom.TEXT : PageBorderOffsetFrom.PAGE },
                       pageBorderTop: side, pageBorderBottom: side, pageBorderLeft: side, pageBorderRight: side,

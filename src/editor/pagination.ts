@@ -14,11 +14,13 @@ export interface PageLayout {
   marginTop: number;
   marginBottom: number;
   gap: number; // sayfalar arası boşluk (px)
+  firstTop?: number; // 1. sayfanın üst boşluğu (farklıysa)
+  firstBottom?: number;
   scale: number; // görünüm yakınlaştırması
 }
 
 interface Brk {
-  kind: "block" | "inline" | "row";
+  kind: "block" | "inline" | "row" | "gaprow" | "split";
   pos: number;
   end: number;
   h: number;
@@ -41,9 +43,25 @@ function spacer(h: number, inline: boolean): HTMLElement {
   return el;
 }
 
+/** Tablo satırları arasına sayfa boşluğu: önceki satırın altı ve sonraki satırın üstü kenarlıklı kalır. */
+function gapRow(h: number): HTMLElement {
+  const tr = document.createElement("tr");
+  tr.className = "aw-gaprow";
+  tr.setAttribute("contenteditable", "false");
+  const td = document.createElement("td");
+  td.colSpan = 1000;
+  td.style.height = h + "px";
+  tr.appendChild(td);
+  return tr;
+}
+
 function buildDeco(doc: any, plan: Plan): DecorationSet {
   const decos = plan.brks.map((b) =>
-    b.kind === "row"
+    b.kind === "split"
+      ? Decoration.node(b.pos, b.end, { class: "aw-rowsplit" })
+      : b.kind === "gaprow"
+      ? Decoration.widget(b.pos, () => gapRow(b.h), { side: -1, key: `g:${b.pos}:${b.h}`, ignoreSelection: true })
+      : b.kind === "row"
       ? Decoration.node(b.pos, b.end, { class: "aw-rowbrk", style: `--aw-h:${b.h}px` })
       : Decoration.widget(b.pos, () => spacer(b.h, b.kind === "inline"), { side: -1, key: `${b.kind}:${b.pos}:${b.h}`, ignoreSelection: true })
   );
@@ -56,6 +74,10 @@ interface Unit {
   end: number;
   kind: "text" | "row" | "block" | "break";
   breakPos: number;
+  node?: any;
+  keepNext?: boolean;
+  clean?: boolean; // satırın üstünden geçen dikey birleştirme yok
+  splittable?: boolean;
 }
 
 function collect(view: any): Unit[] {
@@ -71,10 +93,19 @@ function collect(view: any): Unit[] {
   const visit = (node: any, pos: number) => {
     const name = node.type.name;
     if (name === "table") {
+      let span = 0; // önceki satırlardan sarkan dikey birleştirme
       node.forEach((row: any, off: number) => {
         const rp = pos + 1 + off;
         const el = dom(rp);
-        if (el) units.push({ el, pos: rp, end: rp + row.nodeSize, kind: "row", breakPos: rp });
+        const clean = span <= 0;
+        let mx = 1, simple = true, kn = row.childCount > 0;
+        row.forEach((c: any) => {
+          mx = Math.max(mx, c.attrs.rowspan || 1);
+          c.forEach((b: any) => { if (b.type.name === "table" || b.type.name === "shape") simple = false; });
+          if (!c.firstChild?.attrs?.keepNext) kn = false;
+        });
+        span = Math.max(span - 1, mx - 1);
+        if (el) units.push({ el, pos: rp, end: rp + row.nodeSize, kind: "row", breakPos: rp, node: row, clean, keepNext: kn, splittable: clean && mx === 1 && simple && !row.attrs.cantSplit && !row.attrs.exact });
       });
       return;
     }
@@ -92,7 +123,7 @@ function collect(view: any): Unit[] {
       units.push({ el, pos, end: pos + node.nodeSize, kind: "break", breakPos: pos });
       return;
     }
-    units.push({ el, pos, end: pos + node.nodeSize, kind: node.isTextblock ? "text" : "block", breakPos: pos });
+    units.push({ el, pos, end: pos + node.nodeSize, kind: node.isTextblock ? "text" : "block", breakPos: pos, node, keepNext: !!node.attrs.keepNext });
   };
   const item = (li: any, pos: number) => {
     let first = true;
@@ -103,7 +134,7 @@ function collect(view: any): Unit[] {
         c.forEach((li2: any, o2: number) => item(li2, cp + 1 + o2));
       } else {
         const el = dom(cp);
-        if (el) units.push({ el, pos: cp, end: cp + c.nodeSize, kind: c.isTextblock ? "text" : "block", breakPos: first ? pos : cp });
+        if (el) units.push({ el, pos: cp, end: cp + c.nodeSize, kind: c.isTextblock ? "text" : "block", breakPos: first ? pos : cp, node: c, keepNext: !!c.attrs.keepNext });
       }
       first = false;
     });
@@ -149,16 +180,30 @@ export interface GUnit {
   end: number;
   breakPos: number;
   getLines?: () => Line[];
+  keepNext?: boolean;
+  keepLines?: boolean;
+  /** Word'ün sayfa başlattığı yer: 0 = birimin başı, >0 = metin içi konum */
+  hint?: number;
+  empty?: boolean; // boş paragraf
+  clean?: boolean;
+  /** satırı bölmek için hücre içi satırlar: her hücrenin blokları */
+  getCells?: () => { padBottom: number; blocks: { pos: number; end: number; top: number; bottom: number; lines: Line[] }[] }[];
 }
+
+const HINT_UNDER = 80; // Word sayfayı bizden en çok bu kadar (px) erken bitirdiyse ona uy
+const HINT_BLANK = 100;
+const HINT_OVER = 45; // Word sayfaya bizden en çok bu kadar fazla sığdırdıysa ona uy
 
 /** Saf sayfalama algoritması (DOM'dan bağımsız, test edilebilir). */
 export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line: Line) => number | null): Plan {
   if (!units.length) return EMPTY;
   const mt = L.marginTop;
-  const contentH = L.contentH;
-  const stride = contentH + L.marginTop + L.marginBottom + L.gap;
-  const pageTop = (p: number) => p * stride + mt;
-  const pageBottom = (p: number) => p * stride + mt + contentH;
+  const mt1 = L.firstTop ?? mt;
+  const stride = L.contentH + L.marginTop + L.marginBottom + L.gap;
+  const sheetH = stride - L.gap;
+  const pageTop = (p: number) => p * stride + (p === 0 ? mt1 : mt);
+  const pageBottom = (p: number) => p * stride + sheetH - (p === 0 ? L.firstBottom ?? L.marginBottom : L.marginBottom);
+  const pageOf = (y: number) => Math.max(0, Math.floor((y - Math.min(mt, mt1) + 0.75) / stride));
   const EPS = 0.75;
 
   let shift = 0;
@@ -167,7 +212,12 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
   let maxBottom = 0;
   const brks: Brk[] = [];
 
-  for (const u of units) {
+  const saved: { shift: number; p: number; n: number; force: boolean; top: number }[] = [];
+  const forced = new Set<number>(); // 'sonrakiyle birlikte tut' nedeniyle yeni sayfada başlayacak birimler
+  let steps = 0;
+  for (let ui = 0; ui < units.length; ui++) {
+    const u = units[ui];
+    saved[ui] = { shift, p, n: brks.length, force, top: u.natTop + shift };
     const natTop = u.natTop;
     const natBottom = u.natBottom;
     let top = natTop + shift;
@@ -179,12 +229,12 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
       continue;
     }
 
-    p = Math.max(p, Math.floor((top - mt + EPS) / stride));
+    p = Math.max(p, pageOf(top));
 
     const pushBlock = () => {
       const h = Math.round(pageTop(p + 1) - top);
       if (h > 0) {
-        brks.push({ kind: u.kind === "row" ? "row" : "block", pos: u.kind === "row" ? u.pos : u.breakPos, end: u.end, h });
+        brks.push({ kind: u.kind === "row" ? (u.clean ? "gaprow" : "row") : "block", pos: u.kind === "row" ? u.pos : u.breakPos, end: u.end, h });
         shift += h;
         top += h;
         bottom += h;
@@ -192,22 +242,86 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
       p++;
     };
 
-    if (top > pageBottom(p) - 1) pushBlock();
+    // Word'ün kaydettiği sayfa başlangıcına birkaç satır farkla ulaşıldıysa Word'e uyulur
+    let lim = pageBottom(p);
+    let blankOnly = true; // sayfaya sığmayanlar yalnız boş satırsa daha geniş tolerans: boş satır alt boşlukta görünmez
+    for (let j = ui; j < units.length && units[j].kind !== "break"; j++) {
+      const t = units[j].natTop + shift;
+      if (t > lim + (blankOnly ? HINT_BLANK : HINT_OVER)) break;
+      if (units[j].hint === 0 && t > lim) { lim = t + 0.5; break; }
+      if (units[j].natBottom + shift > lim + EPS && !units[j].empty) blankOnly = false;
+    }
+    if (u.hint === 0 && !force && top > pageTop(p) + 1 && pageBottom(p) - top <= HINT_UNDER) force = true;
+
+    // keepNext: bu birim yeni sayfaya geçiyorsa ona bağlı önceki birimler de birlikte geçer
+    const pullBack = (): boolean => {
+      let j = ui;
+      while (j > 0 && units[j - 1].keepNext && units[j - 1].kind !== "break" && saved[j - 1].top > pageTop(p) + 1 && saved[j - 1].p === p) j--;
+      if (j === ui || forced.has(j) || steps++ > 500) return false;
+      if (saved[j].top <= pageTop(p) + 1) return false;
+      forced.add(j);
+      const st = saved[j];
+      shift = st.shift; p = st.p; force = true; brks.length = st.n;
+      ui = j - 1;
+      return true;
+    };
+    if (top > lim - 1) { if (pullBack()) continue; pushBlock(); }
     if (force) {
       force = false;
       if (top > pageTop(p) + 1) pushBlock();
     }
 
-    if (bottom <= pageBottom(p) + EPS) {
+    if (bottom <= lim + EPS) {
       maxBottom = Math.max(maxBottom, bottom);
       continue;
     }
 
-    const lines = u.kind === "text" && u.getLines ? u.getLines() : [];
+    if (u.kind === "row" && u.getCells) {
+      // Word gibi: satır sayfaya sığmıyorsa sığan metin satırları kalır, kalanı sonraki sayfaya geçer
+      const cells = u.getCells();
+      const lim = pageBottom(p);
+      const enough = cells.some((c) => c.blocks.some((b) => b.lines.length > 1 || c.blocks.length > 1));
+      const firstOk = cells.every((c) => { const l = c.blocks[0]?.lines[0]; return !l || l.bottom + shift <= lim; });
+      if (enough && firstOk) {
+        const add: Brk[] = [];
+        let newBottom = bottom, lastP = p, ok = true;
+        for (const c of cells) {
+          let extra = 0, cp = p, end = top;
+          for (const b of c.blocks) {
+            const ls = b.lines.length ? b.lines : [{ top: b.top, bottom: b.bottom, vTop: 0, vBottom: 0, left: 0 } as Line];
+            for (let k = 0; k < ls.length; k++) {
+              if (ls[k].bottom + shift + extra > pageBottom(cp) + EPS) {
+                const h = Math.round(pageTop(cp + 1) - (ls[k].top + shift + extra));
+                if (h <= 0) { ok = false; break; }
+                const at = k === 0 ? b.pos : posAt({ ...u, pos: b.pos, end: b.end }, ls[k]);
+                if (at === null || at < b.pos || at >= b.end) { ok = false; break; }
+                add.push({ kind: k === 0 ? "block" : "inline", pos: at, end: at, h });
+                extra += h;
+                cp++;
+              }
+              end = ls[k].bottom + shift + extra;
+            }
+            if (!ok) break;
+          }
+          newBottom = Math.max(newBottom, end + c.padBottom);
+          lastP = Math.max(lastP, cp);
+          if (!ok) break;
+        }
+        if (ok && add.length) {
+          brks.push({ kind: "split", pos: u.pos, end: u.end, h: 0 }, ...add);
+          shift += newBottom - bottom;
+          p = lastP;
+          maxBottom = Math.max(maxBottom, newBottom);
+          continue;
+        }
+      }
+    }
+
+    const lines = u.kind === "text" && !u.keepLines && u.getLines ? u.getLines() : [];
     if (u.kind !== "text" || lines.length < 2) {
       // bölünemeyen birim: sığıyorsa bir sonraki sayfaya it, sayfadan büyükse taşmasına izin ver
-      if (bottom - top <= contentH && top > pageTop(p) + 1) pushBlock();
-      else p = Math.max(p, Math.floor((bottom - mt - 1) / stride));
+      if (bottom - top <= L.contentH && top > pageTop(p) + 1) { if (pullBack()) continue; pushBlock(); }
+      else p = Math.max(p, pageOf(bottom - 2));
       maxBottom = Math.max(maxBottom, bottom);
       continue;
     }
@@ -218,6 +332,7 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
     let k0 = 0;
     let lastSplitPos = u.pos;
     let guard = 0;
+    let pulled = false;
     while (guard++ < 400) {
       let kk = -1;
       for (let i = k0; i < n; i++) {
@@ -229,7 +344,17 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
       if (kk < 0) break;
       const atTop = edge(k0) + shift <= pageTop(p) + 1;
       let s = kk;
-      if (n - k0 >= 4 && !atTop) {
+      let hinted = false;
+      if (u.hint && !atTop) {
+        // paragraf ortasında Word'ün böldüğü satır, bizimkinden en çok 3 satır farklıysa
+        let best = -1;
+        for (let i = Math.max(k0 + 1, kk - 3); i <= Math.min(n - 1, kk + 2) && (i <= kk || edge(i) + shift <= pageBottom(p) + HINT_OVER); i++) {
+          const q = posAt(u, lines[i]);
+          if (q !== null && Math.abs(q - (u.pos + 1 + u.hint)) <= 12) best = i;
+        }
+        if (best > 0) { s = best; hinted = true; }
+      }
+      if (!hinted && n - k0 >= 4 && !atTop) {
         if (s - k0 < 2) s = k0;
         else if (n - s < 2) {
           s = n - 2;
@@ -241,6 +366,7 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
 
       if (s === k0) {
         // tüm kalan kısım bir sonraki sayfaya
+        if (k0 === 0 && pullBack()) { pulled = true; break; }
         const h = Math.round(pageTop(p + 1) - (edge(k0) + shift));
         if (h > 0) {
           if (k0 === 0) brks.push({ kind: "block", pos: u.breakPos, end: u.end, h });
@@ -260,13 +386,16 @@ export function layoutPlan(units: GUnit[], L: PageLayout, posAt: (u: GUnit, line
       p++;
       k0 = s;
     }
+    if (pulled) continue;
     maxBottom = Math.max(maxBottom, natBottom + shift);
   }
 
-  const pages = Math.max(p + 1, Math.floor((maxBottom - mt - 1) / stride) + 1, 1);
+  const pages = Math.max(p + 1, pageOf(maxBottom - 2) + 1, 1);
   const sig = brks.map((b) => `${b.kind[0]}${b.pos}:${b.h}`).join("|") + "#" + pages;
   return { brks, pages, sig };
 }
+
+const rowHint = (row: any) => { let h = false; row.forEach((c: any) => { if (c.firstChild?.attrs?.wbreak === 0) h = true; }); return h; };
 
 function computePlan(view: any, L: PageLayout): Plan | null {
   const root = view.dom as HTMLElement;
@@ -285,6 +414,36 @@ function computePlan(view: any, L: PageLayout): Plan | null {
         pos: u.pos,
         end: u.end,
         breakPos: u.breakPos,
+        keepNext: u.keepNext,
+        empty: u.kind === "text" && !!u.node && u.node.content.size === 0,
+        hint: u.kind === "row" ? (rowHint(u.node) ? 0 : undefined) : u.node?.attrs?.wbreak ?? undefined,
+        keepLines: !!u.node?.attrs?.keepLines,
+        clean: u.clean,
+        getCells: u.splittable
+          ? () => {
+              const cells: any[] = [];
+              const rowTop = u.el.getBoundingClientRect().top;
+              u.node.forEach((c: any, off: number) => {
+                const cpos = u.pos + 1 + off;
+                const cel = view.nodeDOM(cpos) as HTMLElement;
+                const cs = getComputedStyle(cel);
+                const blocks: any[] = [];
+                const visit = (n: any, at: number) => {
+                  if (n.isTextblock || n.isAtom) {
+                    const el = view.nodeDOM(at) as HTMLElement;
+                    const q = el.getBoundingClientRect();
+                    blocks.push({ pos: at, end: at + n.nodeSize, top: (q.top - base) / k, bottom: (q.bottom - base) / k, lines: n.isTextblock ? getLines(el, base, k) : [] });
+                  } else n.forEach((x: any, o: number) => visit(x, at + 1 + o));
+                };
+                c.forEach((x: any, o: number) => visit(x, cpos + 1 + o));
+                // dikey ortalı/alta dayalı hücre bölününce üste dayanır: ölçümü ona göre kaydır
+                const dy = blocks.length ? blocks[0].top - ((rowTop - base) / k + parseFloat(cs.paddingTop)) : 0;
+                if (dy > 1) for (const b of blocks) { b.top -= dy; b.bottom -= dy; for (const l of b.lines) { l.top -= dy; l.bottom -= dy; } }
+                cells.push({ padBottom: parseFloat(cs.paddingBottom) || 0, blocks });
+              });
+              return cells;
+            }
+          : undefined,
         getLines: u.kind === "text" ? () => getLines(u.el, base, k) : undefined,
       };
     });
