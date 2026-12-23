@@ -10,6 +10,7 @@ import { chooseFromPopup, PopupState } from "../editor/variables";
 import { repaste } from "../editor/paste";
 import { autoFitTable, currentTable } from "../editor/tables";
 import { regionOnPage } from "../lib/regionPages";
+import * as I from "./icons";
 import { naturalLH } from "../lib/fontMetrics";
 import { cmToPx, expandTokens, pageDims, pageLabelFor, PX_PER_CM } from "../lib/units";
 import { countWords } from "../state";
@@ -339,6 +340,7 @@ export default function EditorPane(props: PaneProps) {
     const e: any = editor;
     if (!e) return;
     e.storage.pagination.layout = { contentH, marginTop: mT, marginBottom: mB, gap: GAP, scale, firstTop: mT1, firstBottom: mB1 };
+    e.storage.pagination.textWidth = Math.floor(W - mL - mR);
     e.storage.pagination.onPages = (n: number) => setPages(n);
     refreshPages();
   }, [editor, contentH, mT, mB, mT1, mB1, scale, W, refreshPages]);
@@ -505,7 +507,7 @@ export default function EditorPane(props: PaneProps) {
 
   return (
     <div className={"aw-pane" + (props.focused ? " focus" : "")} onMouseDownCapture={props.onFocus} onTouchStartCapture={props.onFocus}>
-      {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft} scrollLeft={box.sl} onPage={props.onPage} wpx={W} geom={geom} />}
+      {cfg.showRuler && <Ruler tab={tab} ed={editor} scale={scale} left={stageLeft + (window.innerWidth <= 720 ? 0 : 18)} scrollLeft={box.sl} onPage={props.onPage} wpx={W} geom={geom} />}
       {cfg.showRuler && <VRuler ed={editor} scale={scale} scrollTop={box.st} pageTop={16 + curPage * stride} H={H} mT={mT} mB={mB} headerDist={cmToPx(page.headerDistance)} geom={geom}
         onMargin={(side, dy) => marginDrag(side, dy)}
         onHeaderDist={(dy) => { hdAcc.current += dy / scale / PX_PER_CM; const v = Math.max(0, Math.round((pageRef.current.headerDistance + hdAcc.current) * 100) / 100); if (Math.abs(v - pageRef.current.headerDistance) >= 0.01) { hdAcc.current = 0; props.onPage(tab.id, { headerDistance: v }); } }} />}
@@ -583,16 +585,16 @@ export default function EditorPane(props: PaneProps) {
       )}
       {props.dictating && <div className="aw-dict">🎙 {props.dictating}</div>}
       <div className="aw-status">
-        <span>Sayfa {pages}</span>
+        <span className="pg">Sayfa {Math.max(1, Math.min(pages, Math.floor((box.st + 200) / (stride * scale)) + 1))} / {pages}</span>
         <span>{stats.words} sözcük</span>
         <span>{stats.chars} karakter</span>
         {tab.trackChanges && <span style={{ color: "var(--accent)" }}>● Değişiklik izleme açık</span>}
         <span className="grow" />
-        <button className="aw-btn" onClick={() => setZoom("fit")} title="Genişliğe sığdır">⤢</button>
-        <button className="aw-btn" onClick={() => setZoom(Math.max(0.3, Math.round((scale - 0.1) * 10) / 10))}>−</button>
+        <button className="aw-btn" onClick={() => setZoom("fit")} title="Genişliğe sığdır"><I.FitW /></button>
+        <button className="aw-btn" onClick={() => setZoom(Math.max(0.3, Math.round((scale - 0.1) * 10) / 10))} title="Uzaklaştır"><I.Minus /></button>
         <input type="range" min={30} max={250} value={Math.round(scale * 100)} onChange={(e) => setZoom(parseInt(e.target.value, 10) / 100)} />
-        <button className="aw-btn" onClick={() => setZoom(Math.min(2.5, Math.round((scale + 0.1) * 10) / 10))}>+</button>
-        <span style={{ width: 38, textAlign: "right" }}>%{Math.round(scale * 100)}</span>
+        <button className="aw-btn" onClick={() => setZoom(Math.min(2.5, Math.round((scale + 0.1) * 10) / 10))} title="Yakınlaştır"><I.PlusSm /></button>
+        <button className="aw-btn pct" title="%100 yap" onClick={() => setZoom(1)}>%{Math.round(scale * 100)}</button>
       </div>
     </div>
   );

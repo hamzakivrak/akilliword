@@ -1,0 +1,16 @@
+import React from "react";
+import * as L from "lucide-react";
+
+/** Tek tip, çizgisel simge seti (lucide, ISC lisansı). Boyut kapsayıcıdan (.ic / .aw-btn) gelir. */
+const mk = (C: any, sz = 17) => function Icon() { return <C size={sz} strokeWidth={1.8} aria-hidden />; };
+
+export const Undo = mk(L.Undo2), Redo = mk(L.Redo2), Bold = mk(L.Bold), Italic = mk(L.Italic), Underline = mk(L.Underline), Strike = mk(L.Strikethrough), Sup = mk(L.Superscript), Sub = mk(L.Subscript);
+export const Highlighter = mk(L.Highlighter), Case = mk(L.CaseSensitive, 20), Brush = mk(L.Paintbrush), Clear = mk(L.RemoveFormatting), Bullets = mk(L.List), Numbers = mk(L.ListOrdered);
+export const Outdent = mk(L.IndentDecrease), Indent = mk(L.IndentIncrease), AlignL = mk(L.AlignLeft), AlignC = mk(L.AlignCenter), AlignR = mk(L.AlignRight), AlignJ = mk(L.AlignJustify);
+export const LineH = mk(L.ArrowUpDown), FontMinus = mk(L.AArrowDown, 19), FontPlus = mk(L.AArrowUp, 19), Down = mk(L.ChevronDown, 12), Up = mk(L.ChevronUp, 14), Prev = mk(L.ChevronLeft, 16), Next = mk(L.ChevronRight, 16);
+export const Styles = mk(L.Type, 22), Table = mk(L.Table, 22), Shapes = mk(L.Shapes, 22), Omega = mk(L.Omega, 22), Margins = mk(L.Frame, 22), Theme = mk(L.Palette, 22), Split = mk(L.Columns2, 22), Paste = mk(L.ClipboardPaste, 22), PasteFormat = mk(L.PaintRoller, 22);
+export const Search = mk(L.Search, 20), Sparkles = mk(L.Sparkles, 22), Image = mk(L.Image, 22), Header = mk(L.PanelTop, 22), Footer = mk(L.PanelBottom, 22), History = mk(L.History, 22), Toc = mk(L.TableOfContents, 22), Footnote = mk(L.Asterisk, 22), PageBreak = mk(L.SeparatorHorizontal, 22), Link = mk(L.Link, 22);
+export const Open = mk(L.FolderOpen, 22), Database = mk(L.Database, 22), Chart = mk(L.ChartColumn, 22), At = mk(L.AtSign, 22), Flag = mk(L.Quote, 22), PageCfg = mk(L.FileCog, 22), Ruler = mk(L.Ruler, 22), Track = mk(L.PencilLine, 22), Panel = mk(L.PanelRight, 22), Check = mk(L.Check, 22), X = mk(L.X, 22), Comment = mk(L.MessageSquarePlus, 22), Info = mk(L.Info, 22), PageNo = mk(L.Hash, 22), Orient = mk(L.RotateCwSquare, 22), Mic = mk(L.Mic, 22);
+export const TableCfg = mk(L.TableProperties, 22), RowUp = mk(L.BetweenHorizontalStart, 22), RowDown = mk(L.BetweenHorizontalEnd, 22), ColL = mk(L.BetweenVerticalStart, 22), ColR = mk(L.BetweenVerticalEnd, 22), RowDel = mk(L.Rows3, 22), ColDel = mk(L.Columns3, 22), Merge = mk(L.TableCellsMerge, 22), SplitCell = mk(L.TableCellsSplit, 22), SplitTable = mk(L.UnfoldVertical, 22), Fit = mk(L.Shrink, 22), FitPage = mk(L.MoveHorizontal, 22), Equal = mk(L.Columns3, 22), NoBorder = mk(L.SquareDashed, 22), Fx = mk(L.Sigma, 22), Rules = mk(L.ListFilter, 22);
+export const Save = mk(L.Save, 16), Print = mk(L.Printer, 16), Settings = mk(L.Settings, 16), Help = mk(L.CircleHelp, 16), MicSm = mk(L.Mic, 16), Close = mk(L.X, 14), Plus = mk(L.Plus, 16), FitW = mk(L.Maximize2, 14), Minus = mk(L.Minus, 14), PlusSm = mk(L.Plus, 14), Doc = mk(L.FileText, 15);
+export const ImageSm = mk(L.Image), TableSm = mk(L.Table), Trash = mk(L.Trash2, 16), RowUpS = mk(L.BetweenHorizontalStart, 16), RowDownS = mk(L.BetweenHorizontalEnd, 16), ColLS = mk(L.BetweenVerticalStart, 16), ColRS = mk(L.BetweenVerticalEnd, 16), MinusS = mk(L.Minus, 15), Grid = mk(L.Grid2x2, 16);

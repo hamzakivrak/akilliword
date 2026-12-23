@@ -8,6 +8,8 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { TableMap } from "@tiptap/pm/tables";
 import { evaluateFormula, parseNumber, ruleMatches } from "../lib/formula";
 import type { CondRule } from "../types";
+import { AwTableView } from "./tableResize";
+import { closeHistory } from "@tiptap/pm/history";
 
 const attrOf = (name: string, attr: string) => ({
   default: null,
@@ -90,7 +92,10 @@ export const AwTable = Table.extend({
       sep: { default: null, parseHTML: (el: HTMLElement) => (el.getAttribute("data-sep") ? true : null), renderHTML: (a: any) => (a.sep ? { "data-sep": "1" } : {}) },
     };
   },
-}).configure({ resizable: true, lastColumnResizable: true, cellMinWidth: 10, allowTableNodeSelection: true });
+  addNodeView() {
+    return ({ node }: any) => new AwTableView(node) as any;
+  },
+}).configure({ resizable: false, cellMinWidth: 10, allowTableNodeSelection: true });
 export const AwTableRow = TableRow.extend({
   addAttributes() {
     return {
@@ -159,182 +164,7 @@ export const TableLogic = Extension.create({
   },
   addProseMirrorPlugins() {
     const ext = this;
-    const rowKey = new PluginKey("awRowResize");
-    const EDGE = 4;
-    /** İmleç bir tablonun sol dış çizgisine (ilk sütunun sol kenarı) yakınsa tabloyu bul. */
-    const leftEdge = (view: any, ev: MouseEvent): { td: HTMLElement; pos: number; table: any } | null => {
-      // hedef td olmayabilir (kenar çizgisi/negatif girintili tablo): noktadaki öğelerden tabloyu bul
-      let td: HTMLElement | null = null;
-      const els = (document.elementsFromPoint?.(ev.clientX, ev.clientY) || [ev.target]) as HTMLElement[];
-      for (const el of els) {
-        if (!el || !view.dom.contains(el)) continue;
-        const c = el.closest?.("td,th") as HTMLElement | null;
-        if (c) { td = c; break; }
-        const tb = (el.matches?.("table") ? el : el.closest?.("table")) as HTMLElement | null;
-        if (tb) {
-          for (const tr of Array.from(tb.querySelectorAll(":scope > tbody > tr, :scope > tr")) as HTMLElement[]) {
-            const r = tr.getBoundingClientRect();
-            if (ev.clientY >= r.top && ev.clientY <= r.bottom) { td = tr.firstElementChild as HTMLElement; break; }
-          }
-          if (td) break;
-        }
-      }
-      if (!td || !view.dom.contains(td)) return null;
-      const tr = td.parentElement as HTMLElement;
-      if (td !== tr.firstElementChild) return null;
-      const c = td.getBoundingClientRect();
-      if (ev.clientX < c.left - 5 || ev.clientX > c.left + 4) return null;
-      const inside = view.posAtDOM(td, 0);
-      const $p = view.state.doc.resolve(inside);
-      for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "table") return { td, pos: $p.before(d), table: $p.node(d) };
-      return null;
-    };
-    /** İmleç bir satırın alt çizgisine yakınsa o satırın DOM'unu ve doc konumunu bul. */
-    const rowAt = (view: any, ev: MouseEvent): { tr: HTMLElement; pos: number } | null => {
-      const t = ev.target as HTMLElement | null;
-      const td = t?.closest?.("td,th") as HTMLElement | null;
-      if (!td || !view.dom.contains(td)) return null;
-      const tr = td.parentElement as HTMLElement;
-      const r = tr.getBoundingClientRect();
-      if (Math.abs(ev.clientY - r.bottom) > EDGE) return null;
-      // sütun çizgisi yakalamasıyla çakışmasın: yatay kenara çok yakınsa sütun işlemi öncelikli
-      const c = td.getBoundingClientRect();
-      if (Math.abs(ev.clientX - c.left) < EDGE || Math.abs(ev.clientX - c.right) < EDGE) return null;
-      const inside = view.posAtDOM(td, 0);
-      const $p = view.state.doc.resolve(inside);
-      for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "tableRow") return { tr, pos: $p.before(d) };
-      return null;
-    };
     return [
-      new Plugin({
-        key: new PluginKey("awTablePos"),
-        props: {
-          // tablonun satırdaki (sayfadaki) konumu: sola / ortala / sağa + girinti
-          decorations(state: any) {
-            const decos: Decoration[] = [];
-            state.doc.descendants((n: any, pos: number) => {
-              if (n.type.name !== "table") return true;
-              const a = n.attrs.align, ind = Number(n.attrs.indent) || 0;
-              let st = "";
-              if (a === "center") st = "width:fit-content;max-width:100%;margin-left:auto;margin-right:auto";
-              else if (a === "right") st = "width:fit-content;max-width:100%;margin-left:auto";
-              else if (ind) st = `margin-left:${ind}px`;
-              if (st) decos.push(Decoration.node(pos, pos + n.nodeSize, { style: st }));
-              return false;
-            });
-            return decos.length ? DecorationSet.create(state.doc, decos) : null;
-          },
-        },
-      }),
-      // tablonun SOL dış çerçevesini tutup sağa/sola kaydırma: tablo konumu (girinti) ve ilk sütun genişliği birlikte değişir
-      new Plugin({
-        key: new PluginKey("awTableLeftEdge"),
-        props: {
-          handleDOMEvents: {
-            mousemove(view: any, ev: MouseEvent) {
-              if (ev.buttons) return false;
-              const hit = leftEdge(view, ev);
-              if (hit) view.dom.style.cursor = "col-resize";
-              else if (view.dom.style.cursor === "col-resize" && !view.dom.querySelector(".resize-cursor")) view.dom.style.cursor = "";
-              return false;
-            },
-            dblclick(view: any, ev: MouseEvent) {
-              const hit = leftEdge(view, ev);
-              if (!hit) return false;
-              ev.preventDefault();
-              fitColumnToContent(ext.editor, hit.pos, 0);
-              return true;
-            },
-            mousedown(view: any, ev: MouseEvent) {
-              const hit = leftEdge(view, ev);
-              if (!hit) return false;
-              ev.preventDefault();
-              const scale = (() => { const r = view.dom.getBoundingClientRect(); return r.width / ((view.dom as HTMLElement).offsetWidth || r.width) || 1; })();
-              const x0 = ev.clientX;
-              const w0 = hit.td.getBoundingClientRect().width / scale;
-              const tableEl = hit.td.closest("table") as HTMLElement | null;
-              const ind0 = Number(hit.table.attrs.indent) || 0;
-              let dx = 0;
-              const move = (e2: MouseEvent) => {
-                dx = Math.round((e2.clientX - x0) / scale);
-                dx = Math.min(dx, Math.round(w0 - 24));
-                if (tableEl) { tableEl.style.marginLeft = ind0 + dx + "px"; }
-                hit.td.style.width = w0 - dx + "px";
-              };
-              const up = () => {
-                window.removeEventListener("mousemove", move, true);
-                window.removeEventListener("mouseup", up, true);
-                if (tableEl) tableEl.style.marginLeft = "";
-                hit.td.style.width = "";
-                if (!dx) return;
-                const tbl = view.state.doc.nodeAt(hit.pos);
-                if (!tbl || tbl.type.name !== "table") return;
-                const tr = view.state.tr;
-                const map = TableMap.get(tbl);
-                const seen = new Set<number>();
-                for (let r = 0; r < map.height; r++) {
-                  const off = map.map[r * map.width];
-                  if (seen.has(off)) continue;
-                  seen.add(off);
-                  const cell = tbl.nodeAt(off);
-                  if (!cell) continue;
-                  const cw: number[] = Array.isArray(cell.attrs.colwidth) ? [...cell.attrs.colwidth] : [Math.round(w0)];
-                  cw[0] = Math.max(24, Math.round((cw[0] || w0) - dx));
-                  tr.setNodeMarkup(hit.pos + 1 + off, undefined, { ...cell.attrs, colwidth: cw });
-                }
-                tr.setNodeMarkup(hit.pos, undefined, { ...tbl.attrs, indent: ind0 + dx, align: null });
-                view.dispatch(tr);
-              };
-              window.addEventListener("mousemove", move, true);
-              window.addEventListener("mouseup", up, true);
-              return true;
-            },
-          },
-        },
-      }),
-      new Plugin({
-        key: rowKey,
-        props: {
-          handleDOMEvents: {
-            mousemove(view: any, ev: MouseEvent) {
-              if (ev.buttons) return false;
-              view.dom.style.cursor = rowAt(view, ev) ? "row-resize" : "";
-              return false;
-            },
-            // satır çizgisine çift tık: yükseklik içeriğe göre en aza iner
-            dblclick(view: any, ev: MouseEvent) {
-              const hit = rowAt(view, ev);
-              if (!hit) return false;
-              ev.preventDefault();
-              const node = view.state.doc.nodeAt(hit.pos);
-              if (node) view.dispatch(view.state.tr.setNodeMarkup(hit.pos, undefined, { ...node.attrs, height: null, exact: null }));
-              return true;
-            },
-            mousedown(view: any, ev: MouseEvent) {
-              const hit = rowAt(view, ev);
-              if (!hit) return false;
-              ev.preventDefault();
-              const scale = (() => { const r = view.dom.getBoundingClientRect(); return r.width / ((view.dom as HTMLElement).offsetWidth || r.width) || 1; })();
-              const h0 = hit.tr.getBoundingClientRect().height / scale;
-              const y0 = ev.clientY;
-              let h = h0;
-              const move = (e2: MouseEvent) => {
-                h = Math.max(14, Math.round(h0 + (e2.clientY - y0) / scale));
-                hit.tr.style.height = h + "px";
-              };
-              const up = () => {
-                window.removeEventListener("mousemove", move, true);
-                window.removeEventListener("mouseup", up, true);
-                const node = view.state.doc.nodeAt(hit.pos);
-                if (node) view.dispatch(view.state.tr.setNodeMarkup(hit.pos, undefined, { ...node.attrs, height: h }));
-              };
-              window.addEventListener("mousemove", move, true);
-              window.addEventListener("mouseup", up, true);
-              return true;
-            },
-          },
-        },
-      }),
       new Plugin({
         key: logicKey,
         appendTransaction(trs, _old, state) {
@@ -506,11 +336,11 @@ export function applyColWidths(editor: any, widths: (number | null)[] | null, ta
     let cw: number[] | null = null;
     if (widths) {
       const slice = widths.slice(col, col + span);
-      cw = slice.every((w) => w && w > 0) ? (slice as number[]).map((w) => Math.round(w)) : null;
+      cw = slice.every((w) => w && w > 0) ? (slice as number[]).map((w) => Math.round(w * 100) / 100) : null;
     }
     tr.setNodeMarkup(start + off, undefined, { ...cell.attrs, colwidth: cw });
   }
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
 }
 
 export function fitToWindow(editor: any, contentWidthPx: number) {
@@ -587,12 +417,34 @@ export function setAllCells(editor: any, patch: Record<string, any>) {
       return true;
     });
   }
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
+}
+
+/** Bulunulan yerin metin genişliği (px, ölçeksiz). */
+export function textWidthOf(editor: any): number {
+  const d = editor.view.dom as HTMLElement;
+  const c = getComputedStyle(d);
+  return Math.max(60, d.offsetWidth - (parseFloat(c.paddingLeft) || 0) - (parseFloat(c.paddingRight) || 0));
 }
 
 /** Verilen satır/sütun sayısına göre sıfırdan tablo oluşturur. */
 export function insertTableRC(editor: any, rows: number, cols: number, header: boolean) {
-  editor.chain().focus().insertTable({ rows: Math.max(1, rows), cols: Math.max(1, cols), withHeaderRow: header }).run();
+  const w = Math.floor((textWidthOf(editor) / Math.max(1, cols)) * 100) / 100;
+  const S = editor.schema.nodes;
+  const cell = (h: boolean) => (h ? S.tableHeader : S.tableCell).createAndFill({ colwidth: [w] });
+  const row = (h: boolean) => S.tableRow.create(null, Array.from({ length: Math.max(1, cols) }, () => cell(h)));
+  const table = S.table.create(null, Array.from({ length: Math.max(1, rows) }, (_, i) => row(header && i === 0)));
+  editor.view.focus();
+  const tr = editor.state.tr.replaceSelectionWith(table);
+  // imleç yeni tablonun ilk hücresine
+  let at = -1;
+  tr.doc.nodesBetween(Math.max(0, tr.mapping.map(editor.state.selection.from) - table.nodeSize - 2), Math.min(tr.doc.content.size, tr.mapping.map(editor.state.selection.to) + 2), (n: any, pos: number) => { if (at < 0 && n.type.name === "table" && n.eq(table)) at = pos; return at < 0; });
+  if (at >= 0) {
+    // tablodan sonra yazılabilecek bir paragraf kalsın
+    if (!tr.doc.nodeAt(at + table.nodeSize)) tr.insert(at + table.nodeSize, S.paragraph.create());
+    tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3)));
+  }
+  editor.view.dispatch(closeHistory(tr.scrollIntoView()));
 }
 
 /** Seçili hücreyi (veya imlecin hücresini) döndürür. */
@@ -606,7 +458,7 @@ export function setTablePosition(editor: any, align: "left" | "center" | "right"
   if (!info) return;
   const tr = editor.state.tr;
   tr.setNodeMarkup(info.pos, undefined, { ...info.node.attrs, align: align === "left" ? null : align, indent: indentPx ?? info.node.attrs.indent });
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
 }
 
 /** Tablodaki (veya seçili hücrelerdeki) tüm paragrafların yatay hizasını toplu belirler. */
@@ -625,7 +477,7 @@ export function alignTableText(editor: any, align: string | null) {
       return true;
     });
   }
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
 }
 
 // ---------------- bağlı (alt alta) tablolar ----------------
@@ -706,99 +558,11 @@ export const TablePosition = Extension.create({
               let st = "";
               if (a.align === "center") st = "width:fit-content;margin-left:auto;margin-right:auto;";
               else if (a.align === "right") st = "width:fit-content;margin-left:auto;";
-              else if (a.indent) st = `margin-left:${a.indent}px;` + (a.indent > 0 ? `max-width:calc(100% - ${a.indent}px);` : "");
+              else if (a.indent) st = `margin-left:${a.indent}px;`;
               if (st) decos.push(Decoration.node(pos, pos + n.nodeSize, { style: st }));
               return false;
             });
             return decos.length ? DecorationSet.create(state.doc, decos) : null;
-          },
-        },
-      }),
-    ];
-  },
-});
-
-/** Bir sütun sınırı sürüklendiğinde (Ctrl: tüm sütunları eşitle) bağlı tabloları aynı hizada tutar. */
-export const LinkedColumns = Extension.create({
-  name: "awLinkedColumns",
-  addProseMirrorPlugins() {
-    const editor = this.editor;
-    return [
-      new Plugin({
-        key: new PluginKey("awLinkedCols"),
-        props: {
-          handleDOMEvents: {
-            // sütun çizgisine çift tık: sütun içeriğe göre en aza iner
-            dblclick(view: any, ev: MouseEvent) {
-              if (!view.dom.classList.contains("resize-cursor")) return false;
-              const el = (document.elementsFromPoint?.(ev.clientX, ev.clientY) || []).find((e: any) => view.dom.contains(e) && e.closest?.("td,th")) as HTMLElement | undefined;
-              const td = el?.closest("td,th") as HTMLElement | null;
-              if (!td) return false;
-              const r = td.getBoundingClientRect();
-              const nearRight = Math.abs(ev.clientX - r.right) <= Math.abs(ev.clientX - r.left);
-              const $p = view.state.doc.resolve(view.posAtDOM(td, 0));
-              let tpos = -1;
-              for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === "table") { tpos = $p.before(d); break; }
-              if (tpos < 0) return false;
-              const t = tableAt(view.state, tpos); if (!t) return false;
-              const cellPos = $p.before($p.depth); // hücre başlangıcı
-              const c0 = t.map.colCount(cellPos - t.start);
-              const span = Number(t.node.nodeAt(cellPos - t.start)?.attrs.colspan || 1);
-              const col = nearRight ? c0 + span - 1 : c0 - 1;
-              if (col < 0) return false;
-              ev.preventDefault();
-              fitColumnToContent(editor, tpos, col);
-              return true;
-            },
-            mousedown(view: any, ev: MouseEvent) {
-              if (ev.button !== 0 || !view.dom.classList.contains("resize-cursor")) return false;
-              const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
-              if (!hit) return false;
-              const $h = view.state.doc.resolve(hit.pos);
-              let tpos = -1;
-              for (let d = $h.depth; d > 0; d--) if ($h.node(d).type.name === "table") { tpos = $h.before(d); break; }
-              if (tpos < 0) return false;
-              const scale = editor.storage.pagination?.layout?.scale || 1;
-              const ctrl = ev.ctrlKey || ev.metaKey;
-              const group = linkedGroup(view.state.doc, tpos);
-              const snap = group.map((g) => ({ pos: g.pos, edges: gridEdges(view, scale, { pos: g.pos, node: g.node, start: g.pos + 1, map: TableMap.get(g.node) }) }));
-              const src = snap.find((x) => x.pos === tpos);
-              if (!src?.edges) return false;
-              const up = () => {
-                document.removeEventListener("mouseup", up, true);
-                setTimeout(() => {
-                  try {
-                    if (ctrl) {
-                      const t = tableAt(editor.state, tpos);
-                      const e1 = t && gridEdges(editor.view, scale, t);
-                      if (t && e1) { const n = t.map.width; applyColWidths(editor, Array.from({ length: n }, () => Math.max(36, e1[n] / n)), tpos); }
-                    }
-                    requestAnimationFrame(() => {
-                      const t = tableAt(editor.state, tpos);
-                      const nw = t && gridEdges(editor.view, scale, t);
-                      const old = src.edges!;
-                      if (!nw || nw.length !== old.length) return;
-                      const d = nw.map((v, i) => v - old[i]);
-                      if (d.every((x) => Math.abs(x) < 1)) return;
-                      for (const u of snap) {
-                        if (u.pos === tpos || !u.edges) continue;
-                        const ne: number[] = [0];
-                        let shift = 0;
-                        for (let i = 1; i < u.edges.length; i++) {
-                          const j = old.findIndex((o, k) => k > 0 && Math.abs(o - u.edges![i]) <= 3);
-                          if (j > 0) shift = d[j];
-                          ne.push(u.edges[i] + shift);
-                        }
-                        const ut = tableAt(editor.state, u.pos);
-                        if (ut) applyColWidths(editor, widthsFromEdges(ne), u.pos);
-                      }
-                    });
-                  } catch { /* yok say */ }
-                }, 30);
-              };
-              document.addEventListener("mouseup", up, true);
-              return false;
-            },
           },
         },
       }),
@@ -830,7 +594,7 @@ export function setRowHeights(editor: any, heightPx: number | null, exact: boole
   info.node.forEach((row: any, o: number, idx: number) => {
     if (rows.includes(idx)) tr.setNodeMarkup(info.start + o, undefined, { ...row.attrs, height: heightPx && heightPx > 0 ? Math.round(heightPx) : null, exact: heightPx && exact ? true : null });
   });
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
 }
 
 export function currentColumn(state: any, info: TableInfo): number {
@@ -893,7 +657,7 @@ export function setBorderPreset(editor: any, preset: BorderPreset, widthPx: numb
       tr.setNodeMarkup(info.start + off, undefined, { ...cell.attrs, borders: b, borderWidth: null, borderColor: null });
     }
   }
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
 }
 
 export function toggleSep(editor: any, below: boolean): boolean | null {
@@ -926,7 +690,7 @@ export function toggleSep(editor: any, below: boolean): boolean | null {
   const tr = editor.state.tr;
   const nowLinked = !target.node.attrs.link;
   tr.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, link: nowLinked ? true : null });
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
   return !nowLinked; // true = ayrıldı
 }
 
@@ -994,7 +758,7 @@ export function autoFitTable(editor: any, tablePos: number, maxWidthPx: number) 
   const edges = gridEdges(view, scale, info);
   if (!edges) return;
   const cur = edges.slice(1).map((v, i) => v - edges[i]);
-  const widths = cur.map((w, c) => columnNeed(view, info, scale, c) || w);
+  const widths = cur.map((w, c) => { const need = columnNeed(view, info, scale, c); return need ? Math.max(need, Math.min(w, 48)) : w; });
   const sum = widths.reduce((a, b) => a + b, 0);
   const out = (maxWidthPx > 0 && sum > maxWidthPx ? widths.map((w) => Math.max(24, (w * maxWidthPx) / sum)) : widths).map((w) => Math.round(w));
   const tr = editor.state.tr;
@@ -1033,7 +797,7 @@ export function splitTableHere(editor: any): boolean {
     const t2 = info.node.type.create({ ...info.node.attrs, link: null }, rowsArr.slice(ri));
     tr.replaceWith(info.pos, info.pos + info.node.nodeSize, [t1, para, t2]);
   }
-  editor.view.dispatch(tr);
+  editor.view.dispatch(closeHistory(tr));
   return true;
 }
 

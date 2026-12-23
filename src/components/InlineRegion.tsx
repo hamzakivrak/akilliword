@@ -1,3 +1,4 @@
+import * as I from "./icons";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { buildExtensions } from "../editor/extensions";
@@ -92,8 +93,8 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     const empty = blocks.every((b: any) => b.type === "paragraph" && !(b.content || []).length);
     onSave({ ...region, pages: kind === "first" ? undefined : pg, blocks: empty ? undefined : blocks, fontSize: fs, left: "", center: "", right: "", title: "", subtitle: "", image: undefined }, diff);
   };
-  const B = (label: string, run: () => void, title?: string, on?: boolean) => (
-    <button className={"aw-ir-btn" + (on ? " on" : "")} title={title || label} onMouseDown={(e) => e.preventDefault()} onClick={run}>{label}</button>
+  const B = (label: React.ReactNode, run: () => void, title?: string, on?: boolean) => (
+    <button className={"aw-ir-btn" + (on ? " on" : "")} title={title} onMouseDown={(e) => e.preventDefault()} onClick={run}>{label}</button>
   );
   const chain = () => ed.chain().focus();
   const upImg = async (f?: File | null) => {
@@ -106,23 +107,23 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
     <div className="aw-inline-region" ref={innerRef} style={{ fontSize: fs + "pt", ["--bs" as any]: fs + "pt", color: region.color || undefined }}>
       <div className="aw-inline-edwrap"><EditorContent editor={ed} /></div>
       <div className={"aw-ir-bar" + (kind === "footer" ? " up" : "")} onMouseDown={(e) => { if (!["INPUT", "SELECT", "OPTION", "TEXTAREA"].includes((e.target as HTMLElement).tagName)) e.preventDefault(); }}>
-        {B("K", () => chain().toggleBold().run(), "Kalın", ed.isActive("bold"))}
-        {B("İ", () => chain().toggleItalic().run(), "İtalik", ed.isActive("italic"))}
-        {B("A̲", () => chain().toggleUnderline().run(), "Altı çizili", ed.isActive("underline"))}
-        {B("⯇", () => chain().setTextAlign("left").run(), "Sola")}
-        {B("≡", () => chain().setTextAlign("center").run(), "Ortala")}
-        {B("⯈", () => chain().setTextAlign("right").run(), "Sağa")}
-        {B("☰", () => chain().setTextAlign("justify").run(), "İki yana")}
-        {B("⇥", () => (ed.commands as any).changeIndent(0.5), "0,5 cm içeri")}
-        {B("⇤", () => (ed.commands as any).changeIndent(-0.5), "0,5 cm geri")}
+        {B(<I.Bold />, () => chain().toggleBold().run(), "Kalın", ed.isActive("bold"))}
+        {B(<I.Italic />, () => chain().toggleItalic().run(), "İtalik", ed.isActive("italic"))}
+        {B(<I.Underline />, () => chain().toggleUnderline().run(), "Altı çizili", ed.isActive("underline"))}
+        {B(<I.AlignL />, () => chain().setTextAlign("left").run(), "Sola")}
+        {B(<I.AlignC />, () => chain().setTextAlign("center").run(), "Ortala")}
+        {B(<I.AlignR />, () => chain().setTextAlign("right").run(), "Sağa")}
+        {B(<I.AlignJ />, () => chain().setTextAlign("justify").run(), "İki yana")}
+        {B(<I.Indent />, () => (ed.commands as any).changeIndent(0.5), "0,5 cm içeri")}
+        {B(<I.Outdent />, () => (ed.commands as any).changeIndent(-0.5), "0,5 cm geri")}
         <label title="Satır girintisi (cm)">girinti <NumField min={0} value={attr("indent")} onChange={(v) => (ed.commands as any).setIndent(v)} /></label>
         <label title="İlk satır (cm)">ilk satır <NumField value={attr("firstLine")} onChange={(v) => (ed.commands as any).setFirstLine(v)} /></label>
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { upImg(e.target.files?.[0]); e.target.value = ""; }} />
-        {B("🖼", () => fileRef.current?.click(), "Resim ekle")}
+        {B(<I.ImageSm />, () => fileRef.current?.click(), "Resim ekle")}
         {ed.isActive("image") && (
           <label title="Resim genişliği (px)">resim <NumField width={58} step={5} min={16} value={Number(ed.getAttributes("image").width) || 100} onChange={(v) => chain().updateAttributes("image", { width: Math.max(16, v), height: null }).run()} /></label>
         )}
-        {B("▦", () => setTblForm((f) => (f ? null : { r: 1, c: 3 })), "Tablo ekle (satır × sütun seç)", !!tblForm)}
+        {B(<I.TableSm />, () => setTblForm((f) => (f ? null : { r: 1, c: 3 })), "Tablo ekle (satır × sütun seç)", !!tblForm)}
         {tblForm && (
           <span className="aw-ir-tblform">
             <NumField width={40} step={1} min={1} value={tblForm.r} onChange={(v) => setTblForm({ ...tblForm, r: Math.max(1, Math.min(30, Math.round(v))) })} /> satır ×
@@ -139,7 +140,7 @@ export default function InlineRegion({ region, kind, showFirstToggle, diffFirst,
             {B("⊞", () => chain().mergeCells().run(), "Seçili hücreleri birleştir (hücreleri sürükleyerek seçin)")}
             {B("⊟", () => chain().splitCell().run(), "Birleşik hücreyi böl")}
             {B("▤ çizgiler", () => { const w = Number(ed.getAttributes("tableCell").borderWidth ?? ed.getAttributes("tableHeader").borderWidth ?? 1); setAllCells(ed, { borderWidth: w === 0 ? 1 : 0, borders: null }); }, "Tablo çizgilerini göster / gizle")}
-            {B("🗑", () => chain().deleteTable().run(), "Tabloyu sil")}
+            {B(<I.Trash />, () => chain().deleteTable().run(), "Tabloyu sil")}
           </span>
         )}
         {B("{sayfa}", () => chain().insertContent("{sayfa}").run(), "Sayfa numarası")}

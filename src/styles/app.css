@@ -237,7 +237,7 @@ tr.aw-rowbrk > td[data-borders*='"left":"none"']::before, tr.aw-rowbrk > td[data
 .ProseMirror td, .ProseMirror th { border: 1px solid #555; padding: var(--aw-cpad-y) var(--aw-cpad-x); vertical-align: top; position: relative; min-width: 1em; word-break: break-word; }
 .ProseMirror th { background: #e8ecf3; font-weight: 700; text-align: left; }
 .ProseMirror .selectedCell::after { content: ""; position: absolute; inset: 0; background: rgba(31, 78, 156, .22); pointer-events: none; }
-.ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: #1f78ff; pointer-events: none; z-index: 20; }
+/* eski */ .ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: #1f78ff; pointer-events: none; z-index: 20; }
 .ProseMirror.resize-cursor { cursor: col-resize; }
 .tableWrapper { overflow-x: visible; }
 /* Word'deki gibi: sütun genişlikleri tam korunur, tablo kenar boşluğundan taşabilir */
@@ -284,22 +284,6 @@ td[data-keyword]::after { content: "⚑"; color: #c77700; }
 }
 
 /* ---------- yazdırma ---------- */
-@media print {
-  html, body, #root { height: auto !important; overflow: visible !important; background: #fff !important; }
-  .aw-top, .aw-ribbon, .aw-side, .aw-status, .aw-ruler, .aw-sheet, .aw-pastebar, .aw-dict, .aw-float, .aw-vpop, .aw-pop, .aw-modal-bg, .aw-toast, .aw-file, .aw-tcorner, .aw-pane:not(.focus) { display: none !important; }
-  .aw-app, .aw-work, .aw-panes, .aw-pane, .aw-scroll, .aw-stage, .aw-sheetarea { display: block !important; position: static !important; overflow: visible !important; transform: none !important; height: auto !important; width: auto !important; border: 0 !important; background: none !important; }
-  .aw-editor { position: static !important; }
-  .aw-editor .ProseMirror { padding: 0 !important; min-height: 0 !important; width: auto !important; color: #000 !important; }
-  .aw-pb, .aw-pbi { display: none !important; }
-  tr.aw-rowbrk > td, tr.aw-rowbrk > th { padding-top: var(--aw-cpad-y, 4px) !important; border-left-color: #000 !important; border-right-color: #000 !important; }
-  tr.aw-rowbrk > td::before, tr.aw-rowbrk > td::after { display: none !important; }
-  .aw-pagebreak { break-after: page; border: 0; height: 0; }
-  .aw-pagebreak::after { display: none; }
-  tr, img, .aw-shape { break-inside: avoid; }
-  p { orphans: 2; widows: 2; }
-  h1, h2, h3 { break-after: avoid; }
-  .aw-comment { background: none; border: 0; }
-}
 
 /* sayfa geometrisi (EditorPane değişkenleri) */
 .aw-editor .ProseMirror { padding: var(--pt) var(--pr) var(--pb) var(--pl); width: var(--pw); min-height: var(--ph); box-sizing: border-box; font-family: var(--bf); font-size: var(--bs); line-height: var(--lhf, 1.15); }
@@ -505,8 +489,90 @@ html, body, .ProseMirror, .aw-ribbon, .aw-tabs { touch-action: manipulation; }
 tr.aw-gaprow, tr.aw-gaprow > td { border: 0 !important; padding: 0 !important; background: none !important; pointer-events: none; user-select: none; }
 .aw-measuring tr.aw-gaprow { display: none !important; }
 tr.aw-rowsplit > td, tr.aw-rowsplit > th { vertical-align: top !important; }
-@media print { tr.aw-gaprow { display: none !important; } }
 .ProseMirror, .aw-region, .aw-region-pm { text-rendering: geometricPrecision; font-kerning: none; }
 .ProseMirror [style*="text-align: justify"] { word-spacing: -0.06em; } /* aw-just */
 .aw-region-pm img, .aw-inline-region img { max-width: none; }
 .aw-region-wrap.foot > .aw-region, .aw-region-wrap.foot > .aw-inline-region { bottom: 0; top: auto; }
+.aw-tline { position: fixed; z-index: 60; background: var(--accent, #1f4e9c); opacity: .75; pointer-events: none; }
+body.aw-resizing, body.aw-resizing * { user-select: none !important; }
+
+/* =====================  2.1 arayüz  ===================== */
+:root {
+  --bg: #f2f4f8; --panel: #ffffff; --panel2: #f6f7fa; --text: #1b2333; --muted: #5f6b80; --border: #dfe3ea;
+  --accent: #1f4e9c; --accent-soft: #e6eefb; --desk: #e6e9ef; --shadow: 0 8px 28px rgba(18, 30, 56, .16), 0 1px 3px rgba(18, 30, 56, .12);
+}
+.aw-btn svg, .aw-rtab svg, .aw-topbtns svg, .aw-tab svg { display: block; flex: none; }
+/* üst çubuk */
+.aw-top { min-height: 40px; background: linear-gradient(180deg, #235ab3, #1f4e9c); }
+[data-theme="dark"] .aw-top { background: #161c2b; } [data-theme="sepia"] .aw-top { background: #8a5a1f; } [data-theme="contrast"] .aw-top { background: #000; border-bottom: 1px solid #fff; }
+.aw-filebtn { background: rgba(255,255,255,.14); padding: 0 18px; letter-spacing: .2px; }
+.aw-brand { gap: 7px; font-weight: 600; font-size: 13.5px; } .aw-brand img { width: 20px; height: 20px; border-radius: 5px; }
+.aw-tabs { padding: 6px 6px 0; gap: 3px; }
+.aw-tab { padding: 6px 8px 7px 12px; border-radius: 8px 8px 0 0; background: rgba(255,255,255,.1); transition: background .12s; font-size: 12.5px; }
+.aw-tab:hover:not(.active) { background: rgba(255,255,255,.22); }
+.aw-tab.active { font-weight: 600; } .aw-tab.plus { padding: 6px 9px; background: transparent; } .aw-tab .x { padding: 2px; display: inline-flex; }
+.aw-topbtns button { padding: 8px 9px; border-radius: 7px; } .aw-topbtns { gap: 1px; }
+/* şerit */
+.aw-ribbon { box-shadow: 0 1px 4px rgba(20,30,60,.06); position: relative; z-index: 7; }
+.aw-rtabs { padding: 0 10px; align-items: stretch; min-height: 34px; border-bottom: 0; }
+.aw-rtab { padding: 7px 14px 5px; font-weight: 500; font-size: 13px; color: var(--text); border-bottom: 2px solid transparent; }
+.aw-rtab:hover { background: var(--accent-soft); border-radius: 6px 6px 0 0; }
+.aw-rtab.active { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); }
+.aw-rtab.ctx { color: #b45f06; } .aw-rtab.ctx.active { border-bottom-color: #d97a12; color: #b45f06; }
+.aw-qat { display: inline-flex; border-right: 1px solid var(--border); margin-right: 6px; padding-right: 6px; } .aw-qat .aw-rtab { padding: 6px 8px; color: var(--muted); }
+.aw-rbody { padding: 6px 8px 5px; min-height: 92px; background: var(--panel2); border-top: 1px solid var(--border); scrollbar-width: thin; }
+.aw-group { padding: 0 9px; flex: none; }
+.aw-group .items { max-width: none; flex-wrap: nowrap; gap: 2px; align-items: stretch; align-content: center; }
+.aw-group.g-font .items { flex-wrap: wrap; width: 338px; row-gap: 4px; align-items: center; }
+.aw-group.g-para .items { flex-wrap: wrap; width: 196px; row-gap: 4px; align-items: center; }
+.aw-group .gl { font-size: 10.5px; padding-top: 3px; letter-spacing: .1px; }
+.aw-btn { border-radius: 6px; padding: 4px 6px; min-height: 28px; transition: background .1s; }
+.aw-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.aw-btn.on { background: #d3e2fa; border-color: transparent; color: var(--accent); }
+[data-theme="dark"] .aw-btn.on { background: #33456b; color: #fff; }
+.aw-btn.big { min-width: 58px; max-width: 84px; padding: 5px 5px 3px; gap: 4px; justify-content: flex-start; min-height: 62px; }
+.aw-btn.big .ic { height: 24px; display: inline-flex; align-items: center; color: var(--accent); }
+[data-theme="dark"] .aw-btn.big .ic { color: #8fb3ff; }
+.aw-btn.big .lb { font-size: 11px; line-height: 1.2; white-space: normal; text-align: center; } .aw-btn.big .lb svg { display: inline-block; vertical-align: -2px; }
+.aw-colbtn { flex-direction: column; gap: 1px !important; padding: 3px 6px !important; } .aw-colbtn .aw-swatch { width: 17px; height: 3px; border-radius: 1px; }
+.aw-sel { border-radius: 6px; } .aw-sel.font { width: 152px; } .aw-sel.size { width: 58px; }
+.aw-sel:focus-visible, .aw-btn:focus-visible, .aw-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.aw-pop { border-radius: 10px; border: 1px solid var(--border); box-shadow: var(--shadow); }
+/* çalışma alanı */
+.aw-sheet { box-shadow: 0 1px 3px rgba(20,30,60,.18), 0 6px 22px rgba(20,30,60,.08); }
+.aw-ruler { background: var(--panel); } .aw-ruler .mh { opacity: .8; }
+.aw-vruler { bottom: 31px; }
+.aw-status { padding: 2px 10px; min-height: 31px; gap: 12px; position: relative; z-index: 8; } .aw-status .pg { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.aw-status .aw-btn { min-height: 24px; min-width: 26px; } .aw-status .pct { width: 48px; font-variant-numeric: tabular-nums; } .aw-status input[type="range"] { accent-color: var(--accent); }
+/* üst/alt bilgi düzenleme çubuğu */
+.aw-ir-bar { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; margin-top: 6px; padding: 6px; box-shadow: var(--shadow); }
+.aw-ir-bar.up { border-radius: 10px; margin-bottom: 6px; }
+.aw-ir-btn { background: transparent; color: var(--text); border-radius: 6px; min-height: 26px; display: inline-flex; align-items: center; } .aw-ir-btn:hover { background: var(--accent-soft); }
+.aw-ir-btn.on { background: #d3e2fa; color: var(--accent); } .aw-ir-btn.ok { background: var(--accent); color: #fff; padding: 3px 12px; font-weight: 600; }
+.aw-ir-bar input, .aw-ir-bar select { border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); padding: 2px 4px; }
+.aw-ir-tbl { background: var(--panel2); }
+.aw-mhandle span { right: auto; left: 6px; top: -17px; }
+.aw-tcorner { border-radius: 5px; }
+/* aktif satır aralığı simgesi vb. küçük ekran */
+@media (max-width: 720px) {
+  .aw-brand { display: none; } .aw-rbody { min-height: 84px; padding: 4px; } .aw-btn { min-height: 34px; min-width: 34px; } .aw-btn.big { min-width: 60px; }
+  .aw-group.g-font .items { width: 440px; } .aw-group.g-para .items { width: 232px; } .aw-status .hidem { display: none; }
+}
+@media print { .aw-tline { display: none !important; } }
+
+/* yazdırma: yalnız hazırlanan sayfa kopyaları basılır */
+#aw-print { display: none; }
+@media print {
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body.aw-printing > *:not(#aw-print) { display: none !important; }
+  #aw-print { display: block; }
+  .aw-pp { position: relative; overflow: hidden; break-after: page; break-inside: avoid; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .aw-pp:last-child { break-after: auto; }
+  .aw-pp .aw-sheet { box-shadow: none !important; }
+  .aw-pp .aw-editor { position: absolute; inset: 0; }
+  .aw-pp .aw-editor > .ProseMirror { position: absolute !important; inset: 0; padding: 0 !important; min-height: 0 !important; width: auto !important; color: #000; }
+  .aw-pp .aw-comment { background: none; border: 0; }
+  .aw-pp .aw-pagebreak { visibility: hidden; }
+}
+@media (max-width: 720px) { .aw-vruler { display: none; } .aw-scroll.withv { margin-left: 0; } .aw-status { white-space: nowrap; gap: 8px; } .aw-status span:not(.pg):not(.grow), .aw-status input[type="range"] { display: none; } }
+.aw-group.g-font .items { width: 372px; }

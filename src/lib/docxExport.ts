@@ -26,6 +26,7 @@ import {
   LevelFormat,
   LineRuleType,
   PageBreak,
+  LastRenderedPageBreak,
   PageNumber,
   PageOrientation,
   Paragraph,
@@ -357,12 +358,16 @@ function paragraphOpts(node: JNode, extra: { numbering?: { reference: string; le
   const first = a.firstLine ? Math.round(parseFloat(a.firstLine) * 567) : 0;
   const right = a.indentRight ? Math.round(parseFloat(a.indentRight) * 567) : 0;
   if (left || first || right) o.indent = { left: left || undefined, right: right || undefined, ...(first < 0 ? { hanging: -first } : { firstLine: first || undefined }) };
+  if (a.__pbb) o.pageBreakBefore = true;
   if (a.keepNext) o.keepNext = true;
   if (a.keepLines) o.keepLines = true;
   if (a.markSize) o.run = { size: Math.round(Number(a.markSize) * 2) };
   if (extra.numbering) o.numbering = extra.numbering;
   return o;
 }
+
+/** Word'ün sayfa başlangıcı ipucu dosyada korunur; yeniden açınca aynı yerden sayfa başlar. */
+const pageHint = (n: JNode): ParagraphChild[] => (n.attrs?.wbreak === 0 && n.content?.length ? [new TextRun({ children: [new LastRenderedPageBreak()] } as any)] : []);
 
 function cellText(n: JNode): string {
   if (n.type === "text") return n.text || "";
@@ -422,7 +427,7 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
   switch (node.type) {
     case "paragraph": {
       const o = paragraphOpts(node, { left: opts.listLeft });
-      return [new Paragraph(withBreak({ ...o, children: inlineChildren(node.content, ctx, opts.fx) }))];
+      return [new Paragraph(withBreak({ ...o, children: [...pageHint(node), ...inlineChildren(node.content, ctx, opts.fx)] }))];
     }
     case "heading": {
       const lvl = Math.min(6, Math.max(1, node.attrs?.level || 1));
@@ -498,8 +503,15 @@ async function block(node: JNode, ctx: Ctx, opts: { fx?: CellFx; listLeft?: numb
     case "bulletList":
     case "orderedList":
       return list(node, ctx, 0, undefined, opts);
-    case "table":
-      return [await table(node, ctx)];
+    case "table": {
+      if (!pb) return [await table(node, ctx)];
+      // tablodan önceki sayfa sonu: ilk hücrenin ilk paragrafına "önce sayfa sonu" yazılır (fazladan boş satır oluşmaz)
+      const copy: JNode = JSON.parse(JSON.stringify(node));
+      let done = false;
+      const mark = (n: JNode) => { if (done) return; if (n.type === "paragraph" || n.type === "heading") { n.attrs = { ...(n.attrs || {}), __pbb: true }; done = true; return; } (n.content || []).forEach(mark); };
+      mark(copy);
+      return [await table(copy, ctx)];
+    }
     case "image":
       return [imageParagraph(node, ctx, withBreak)];
     case "shape":
@@ -560,7 +572,7 @@ async function list(node: JNode, ctx: Ctx, depth: number, anc: ListAnc | undefin
         const pb = ctx.pendingPageBreak;
         ctx.pendingPageBreak = false;
         const wn = item.attrs?.num ? wordNum(item.attrs.num, ctx) : null;
-        if (wn) out.push(new Paragraph({ ...o, ...wn, indent: { ...wn.indent, ...(o.indent?.right ? { right: o.indent.right } : {}) }, ...(pb ? { pageBreakBefore: true } : {}), children: inlineChildren(child.content, ctx, opts.fx) }));
+        if (wn) out.push(new Paragraph({ ...o, ...wn, indent: { ...wn.indent, ...(o.indent?.right ? { right: o.indent.right } : {}) }, ...(pb ? { pageBreakBefore: true } : {}), children: [...pageHint(child), ...inlineChildren(child.content, ctx, opts.fx)] }));
         else out.push(new Paragraph({ ...o, ...(pb ? { pageBreakBefore: true } : {}), numbering: { reference: ref, level }, children: inlineChildren(child.content, ctx, opts.fx) }));
         first = false;
       } else {

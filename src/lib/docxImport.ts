@@ -729,6 +729,7 @@ class Importer {
     return out;
   }
 
+  inCell = 0;
   textWidthPx = 0;
   sectTypes: string[] = [];
   sectIdx = 0;
@@ -920,7 +921,7 @@ class Importer {
         delete (node as any).__split;
         if (r.pageBreakBefore || pendingBreak) {
           flushList();
-          addBreak();
+          if (!this.inCell) addBreak();
           pendingBreak = false;
         }
         if (r.num && node.type === "paragraph") {
@@ -980,8 +981,14 @@ class Importer {
         }
       } else if (el.name === "w:tbl") {
         flushList();
-        if (pendingBreak) { addBreak(); pendingBreak = false; }
-        out.push(await this.tbl(el, rels, base));
+        const p0 = kid(kid(kid(el, "w:tr"), "w:tc"), "w:p");
+        const pbb = path(p0, "w:pPr/w:pageBreakBefore");
+        if ((pendingBreak || (pbb && isOn(pbb))) && !this.inCell) addBreak();
+        pendingBreak = false;
+        this.inCell++;
+        const tb = await this.tbl(el, rels, base);
+        this.inCell--;
+        out.push(tb);
       } else if (el.name === "w:sdt") {
         const c = kid(el, "w:sdtContent");
         if (c) {

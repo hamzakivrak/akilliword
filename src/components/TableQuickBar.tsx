@@ -1,3 +1,4 @@
+import * as I from "./icons";
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { currentTable, setAllCells } from "../editor/tables";
@@ -26,14 +27,14 @@ export default function TableQuickBar({ ed }: { ed: any }) {
   }, [ed]);
   if (!ed || !pos) return null;
   const run = (fn: (c: any) => any) => (e: React.MouseEvent) => { e.preventDefault(); fn(ed.chain().focus()).run(); };
-  const B = (label: string, title: string, fn: (c: any) => any, cls = "") => (
+  const B = (label: React.ReactNode, title: string, fn: (c: any) => any, cls = "") => (
     <button className={"aw-tqb " + cls} title={title} onMouseDown={(e) => e.preventDefault()} onClick={run(fn)}>{label}</button>
   );
   return createPortal(
     <div className="aw-tqbar" style={{ top: pos.top, left: pos.left }} onMouseDown={(e) => e.preventDefault()}>
-      <span>Satır</span>{B("＋↑", "Üste satır ekle", (c) => c.addRowBefore())}{B("＋↓", "Alta satır ekle", (c) => c.addRowAfter())}{B("−", "Satırı sil", (c) => c.deleteRow(), "del")}
-      <span className="sp">Sütun</span>{B("＋←", "Sola sütun ekle", (c) => c.addColumnBefore())}{B("＋→", "Sağa sütun ekle", (c) => c.addColumnAfter())}{B("−", "Sütunu sil", (c) => c.deleteColumn(), "del")}
-      <button className="aw-tqb sp" title="Tablo çizgilerini göster / gizle" onMouseDown={(e) => e.preventDefault()} onClick={() => { const a = ed.getAttributes("tableCell").borderWidth ?? ed.getAttributes("tableHeader").borderWidth ?? 1; setAllCells(ed, { borderWidth: Number(a) === 0 ? 1 : 0, borders: null }); }}>▤</button>
+      <span>Satır</span>{B(<I.RowUpS />, "Üste satır ekle", (c) => c.addRowBefore())}{B(<I.RowDownS />, "Alta satır ekle", (c) => c.addRowAfter())}{B(<I.MinusS />, "Satırı sil", (c) => c.deleteRow(), "del")}
+      <span className="sp">Sütun</span>{B(<I.ColLS />, "Sola sütun ekle", (c) => c.addColumnBefore())}{B(<I.ColRS />, "Sağa sütun ekle", (c) => c.addColumnAfter())}{B(<I.MinusS />, "Sütunu sil", (c) => c.deleteColumn(), "del")}
+      <button className="aw-tqb sp" title="Tablo çizgilerini göster / gizle" onMouseDown={(e) => e.preventDefault()} onClick={() => { const a = ed.getAttributes("tableCell").borderWidth ?? ed.getAttributes("tableHeader").borderWidth ?? 1; setAllCells(ed, { borderWidth: Number(a) === 0 ? 1 : 0, borders: null }); }}><I.Grid /></button>
     </div>,
     document.body
   );

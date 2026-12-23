@@ -46,7 +46,7 @@ export const DEFAULT_FONTS = [
 export const DEFAULT_SIZES = [8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 60, 72];
 
 export const DEFAULT_CONFIG: FullConfig = {
-  version: "2.0.0",
+  version: "2.1.0",
   defaultPasteMode: "adapt",
   defaultFont: "Times New Roman",
   defaultSize: 12,
@@ -130,9 +130,9 @@ export const DEFAULT_CONFIG: FullConfig = {
       id: "home",
       label: "Giriş",
       groups: [
-        { label: "Pano", items: ["undo", "redo", "paste-mode", "paste-format"] },
-        { label: "Yazı tipi", items: ["font-family", "font-size", "bold", "italic", "underline", "strike", "sup", "sub", "text-color", "highlight", "change-case", "format-painter", "clear-format"] },
-        { label: "Paragraf", items: ["bullet-menu", "number-menu", "outdent", "indent", "align-left", "align-center", "align-right", "align-justify", "line-height"] },
+        { label: "Pano", items: ["paste-mode", "paste-format"] },
+        { label: "Yazı tipi", items: ["font-family", "font-size", "change-case", "clear-format", "bold", "italic", "underline", "strike", "sub", "sup", "text-color", "highlight", "format-painter"] },
+        { label: "Paragraf", items: ["bullet-menu", "number-menu", "outdent", "indent", "line-height", "align-left", "align-center", "align-right", "align-justify"] },
         { label: "Stiller", items: ["styles"] },
         { label: "Düzenleme", items: ["find", "ai"] },
       ],

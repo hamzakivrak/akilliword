@@ -34,7 +34,7 @@ export default function TableProps({ x, close }: DlgProps) {
 
   return (
     <Modal title="Tablo özellikleri" size="wide" onClose={close} footer={<button className="aw-secondary" onClick={close}>Kapat</button>}>
-      <Seg value={tab} onChange={setTab} options={[{ v: "row", l: "Satır" }, { v: "col", l: "Sütun" }, { v: "table", l: "Tablo" }, { v: "border", l: "Kenarlık" }, { v: "cell", l: "Hücre" }]} />
+      <Seg value={tab} onChange={setTab as any} options={[{ v: "row", l: "Satır" }, { v: "col", l: "Sütun" }, { v: "table", l: "Tablo" }, { v: "border", l: "Kenarlık" }, { v: "cell", l: "Hücre" }]} />
       {msg && <div className="aw-note" style={{ color: "var(--accent)" }}>{msg}</div>}
       {tab === "row" && (
         <div className="aw-col">
@@ -42,7 +42,7 @@ export default function TableProps({ x, close }: DlgProps) {
           <div className="aw-row">
             <Field label="Yükseklik (cm)"><input className="aw-in" inputMode="decimal" value={rh} onChange={(ev) => setRh(ev.target.value.replace(",", "."))} placeholder="otomatik" /></Field>
             <Field label="Kural"><Seg value={exact ? "e" : "a"} onChange={(v) => setExact(v === "e")} options={[{ v: "a", l: "En az" }, { v: "e", l: "Tam" }]} /></Field>
-            <Field label="Uygulanacak"><Seg value={rscope} onChange={setRscope} options={[{ v: "sel", l: "Seçili satırlar" }, { v: "all", l: "Tüm satırlar" }]} /></Field>
+            <Field label="Uygulanacak"><Seg value={rscope} onChange={setRscope as any} options={[{ v: "sel", l: "Seçili satırlar" }, { v: "all", l: "Tüm satırlar" }]} /></Field>
           </div>
           {B("Uygula", () => { const v = parseFloat(rh); setRowHeights(e, v > 0 ? px(v) : null, exact, rscope === "all"); note("Satır yüksekliği uygulandı"); }, true)}
         </div>
@@ -52,7 +52,7 @@ export default function TableProps({ x, close }: DlgProps) {
           <div className="aw-note">Sütun {col + 1} / {info.map.width}{widths ? ` — şu an ${cm(widths[col])} cm; tablo toplamı ${cm(widths.reduce((a, b) => a + b, 0))} cm` : ""}.</div>
           <div className="aw-row">
             <Field label="Genişlik (cm)"><input className="aw-in" inputMode="decimal" value={cw} onChange={(ev) => setCw(ev.target.value.replace(",", "."))} /></Field>
-            <Field label="Uygulanacak"><Seg value={cscope} onChange={setCscope} options={[{ v: "one", l: "Bu sütun" }, { v: "all", l: "Tüm sütunlar (eşit)" }]} /></Field>
+            <Field label="Uygulanacak"><Seg value={cscope} onChange={setCscope as any} options={[{ v: "one", l: "Bu sütun" }, { v: "all", l: "Tüm sütunlar (eşit)" }]} /></Field>
           </div>
           <div className="aw-row">
             {B("Uygula", () => { const v = parseFloat(cw); if (!(v > 0)) return note("Geçerli bir genişlik girin"); if (cscope === "all") { const n = info.map.width; const w = Array.from({ length: n }, () => px(v)); import("../editor/tables").then((m) => m.applyColWidths(e, w)); } else setOneColumnWidth(e, col, px(v)); note("Sütun genişliği uygulandı"); }, true)}
@@ -85,7 +85,7 @@ export default function TableProps({ x, close }: DlgProps) {
           <div className="aw-row">
             <Field label="Kalınlık (px)"><input className="aw-in" type="number" min={0} max={8} step={0.5} value={bw} onChange={(ev) => setBw(parseFloat(ev.target.value) || 0)} /></Field>
             <Field label="Renk"><input type="color" value={bc} onChange={(ev) => setBc(ev.target.value)} /></Field>
-            <Field label="Uygulanacak"><Seg value={bscope} onChange={setBscope} options={[{ v: "table", l: "Tüm tablo(lar)" }, { v: "cells", l: "Seçili hücreler" }]} /></Field>
+            <Field label="Uygulanacak"><Seg value={bscope} onChange={setBscope as any} options={[{ v: "table", l: "Tüm tablo(lar)" }, { v: "cells", l: "Seçili hücreler" }]} /></Field>
           </div>
           <div className="aw-row" style={{ flexWrap: "wrap" }}>
             {([["none", "Kenarlık yok"], ["all", "Tüm çizgiler"], ["outer", "Dış çerçeve"], ["inner", "İç çizgiler"], ["horizontal", "Yalnız yatay"], ["vertical", "Yalnız dikey"]] as [BorderPreset, string][]).map(([p, l]) => (

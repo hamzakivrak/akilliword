@@ -1,3 +1,4 @@
+import * as I from "./components/icons";
 import { StyleGalleryBody } from "./components/StyleGallery";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiKeyEntry, DocTab, PageSettings, SmartVariable, SplitMode, TextStylePreset, DbTable } from "./types";
@@ -10,7 +11,7 @@ import { dbToCsv, dbToJson, readDbFile, replaceInDoc } from "./lib/dbStore";
 import { headerToKey } from "./lib/tableImport";
 import { cmToPx, pageDims, PX_PER_CM, uid } from "./lib/units";
 import { saveVersion } from "./lib/versions";
-import { regionToPrint } from "./lib/printRegion";
+import { printPages } from "./lib/printPages";
 import { isDirty, lowestFreeNo, newTab, openTitles } from "./state";
 import type { Ctx } from "./components/ctx";
 import EditorPane from "./components/EditorPane";
@@ -26,7 +27,7 @@ import { cycleCase, captureFormat, copiedFormat, pasteFormat, applyPainter, pain
 import { currentTable, setAllCells } from "./editor/tables";
 import { insertImageFile } from "./editor/paste";
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 // ---- kısayol eşleme ----
 function matchShortcut(spec: string, e: KeyboardEvent): boolean {
@@ -48,94 +49,10 @@ const SHORTCUT_ACTIONS: Record<string, string> = {
   alignLeft: "alignLeft", alignCenter: "alignCenter", alignRight: "alignRight", alignJustify: "alignJustify", bulletList: "bulletList", orderedList: "orderedList", aiPanel: "aiPanel", dictation: "dictation", comment: "comment",
 };
 
-function escCss(s: string) {
-  return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\A ") + '"';
-}
-
+/** Ekrandaki sayfaların birebir kopyası basılır (antet, logo, kenarlık, sayfa numarası dâhil). */
 async function printDoc(tab: DocTab) {
-  const p = tab.page;
-  const d = pageDims(p);
-  const m = p.margins;
-  const reg = (r: any, num: string | null, numCol: string) => {
-    const col = (c: "left" | "center" | "right") => {
-      const t = (r[c] || "").replace(/\{sayfa\}/gi, "\u0001").replace(/\{toplam\}/gi, "\u0002").replace(/\{tarih\}/gi, new Date().toLocaleDateString("tr-TR")).replace(/\{baslik\}/gi, stripExt(tab.title));
-      return t;
-    };
-    return col;
-  };
-  const toContent = (text: string, extra: string | null) => {
-    const segs: string[] = [];
-    const parts = text.split(/(\u0001|\u0002)/);
-    for (const s of parts) segs.push(s === "\u0001" ? "counter(page)" : s === "\u0002" ? "counter(pages)" : s ? escCss(s) : "");
-    let out = segs.filter(Boolean).join(" ");
-    if (extra) out = (out ? out + " " + escCss(" ") + " " : "") + extra;
-    return out || '""';
-  };
-  const n = p.numbering;
-  const numExpr = (() => {
-    if (!n.show) return null;
-    switch (n.format) {
-      case "Sayfa 1": return `${escCss("Sayfa ")} counter(page)`;
-      case "1 / N": return `counter(page) ${escCss(" / ")} counter(pages)`;
-      case "- 1 -": return `${escCss("- ")} counter(page) ${escCss(" -")}`;
-      case "Sayfa 1 / N": return `${escCss("Sayfa ")} counter(page) ${escCss(" / ")} counter(pages)`;
-      default: return "counter(page)";
-    }
-  })();
-  const box = (pos: string, content: string) => (content && content !== '""' ? `@${pos} { content: ${content}; font-size: ${p.footer.fontSize}pt; font-family: "${tab.baseFont}", serif; white-space: pre-wrap; }` : "");
-  const h = reg(p.header, null, ""), f = reg(p.footer, null, "");
-  const place = (hf: "header" | "footer", c: "left" | "center" | "right") => {
-    const r = hf === "header" ? p.header : p.footer;
-    const t = (hf === "header" ? h : f)(c);
-    const isNum = numExpr && n.position === `${hf}-${c}`;
-    return toContent(t, isNum ? numExpr : null);
-  };
-  // resimli / tablolu üst-alt bilgiler: görüntü olarak kenar kutusuna basılır
-  const wPx = Math.round((d.w - m.left - m.right) * PX_PER_CM);
-  const title = stripExt(tab.title);
-  const pr = {
-    header: await regionToPrint(p.header, wPx, tab.baseFont, title),
-    first: p.differentFirstPage ? await regionToPrint(p.firstHeader, wPx, tab.baseFont, title) : null,
-    footer: await regionToPrint(p.footer, wPx, tab.baseFont, title),
-  };
-  const cmH = (r: { heightPx: number } | null) => (r ? r.heightPx / PX_PER_CM : 0);
-  const topM = (r: { heightPx: number } | null) => (r ? Math.max(m.top, p.headerDistance + cmH(r) + 0.2) : m.top);
-  const botM = (r: { heightPx: number } | null) => (r ? Math.max(m.bottom, p.footerDistance + cmH(r) + 0.2) : m.bottom);
-  const imgBox = (pos: "top" | "bottom", r: any, dist: number) => `@${pos}-center { content: url("${r.url}"); width: ${d.w - m.left - m.right}cm; vertical-align: ${pos === "top" ? "top" : "bottom"}; padding-${pos}: ${dist}cm; }`;
-  const counterBox = (r: any) => (r?.counter ? `@bottom-${r.counter.align} { content: ${r.counter.expr}; font-size: ${p.footer.fontSize}pt; vertical-align: bottom; padding-bottom: ${p.footerDistance}cm; }` : "");
-  const hdrImg = pr.header ? imgBox("top", pr.header, p.headerDistance) : "";
-  const cs = ["left", "center", "right"] as const;
-  const hdrText = cs.map((c) => (pr.header ? "" : box(`top-${c}`, place("header", c)))).join(" ");
-  const ftrText = cs.map((c) => (pr.footer ? "" : box(`bottom-${c}`, place("footer", c)))).join(" ");
-  const ftrImg = pr.footer ? imgBox("bottom", pr.footer, p.footerDistance) + counterBox(pr.footer) : "";
-  const hdrAll = hdrImg + " " + hdrText, ftrAll = ftrImg + " " + ftrText;
-  const noneT = cs.map((c) => `@top-${c} { content: none }`).join(" "), noneB = cs.map((c) => `@bottom-${c} { content: none }`).join(" ");
-  // "hangi sayfalarda": ilk/tek/çift sayfa seçicileriyle kutular kapatılır veya yeniden açılır
-  const pgRules = (pg: string | undefined, all: string, none: string, firstOk: boolean) => {
-    if (pg === "notFirst" && firstOk) return `@page :first { ${none} }`;
-    if (pg === "firstOnly" && firstOk) return `@page :first { ${all} }`;
-    if (pg === "odd") return `@page :left { ${none} }`;
-    if (pg === "even") return `@page :right { ${none} }`;
-    return "";
-  };
-  const hPg = p.header.pages, fPg = p.footer.pages;
-  const css = [
-    `@page { size: ${d.w}cm ${d.h}cm; margin: ${topM(pr.header)}cm ${m.right}cm ${botM(pr.footer)}cm ${m.left}cm;`,
-    hPg === "firstOnly" && !p.differentFirstPage ? "" : hdrAll,
-    fPg === "firstOnly" ? "" : ftrAll,
-    `}`,
-    pgRules(hPg, hdrAll, noneT, !p.differentFirstPage),
-    pgRules(fPg, ftrAll, noneB, true),
-    p.differentFirstPage && pr.first ? `@page :first { margin-top: ${topM(pr.first)}cm; ${imgBox("top", pr.first, p.headerDistance)} }` : "",
-    p.differentFirstPage && !pr.first ? `@page :first { ${(["left", "center", "right"] as const).map((c) => box(`top-${c}`, toContent(((p.firstHeader as any)[c] || "") + (c === "center" ? [p.firstHeader.title, p.firstHeader.subtitle].filter(Boolean).join("\n") : ""), null))).join(" ")} ${n.excludeFirst ? "@bottom-center { content: none } @bottom-left { content: none } @bottom-right { content: none }" : ""} }` : "",
-  ].join("\n");
-  const st = document.createElement("style");
-  st.id = "aw-print-style";
-  st.textContent = css;
-  document.head.appendChild(st);
-  const done = () => { st.remove(); window.removeEventListener("afterprint", done); };
-  window.addEventListener("afterprint", done);
-  setTimeout(() => window.print(), 60);
+  await new Promise((r) => setTimeout(r, 180)); // sekme değiştiyse yerleşsin
+  await printPages(tab.page);
 }
 
 export default function App() {
@@ -743,24 +660,24 @@ export default function App() {
     <div className="aw-app">
       <div className="aw-top">
         <button className="aw-filebtn" onClick={() => setFileOpen(true)}>Dosya</button>
-        <div className="aw-brand">AkıllıWord</div>
+        <div className="aw-brand"><img src="./icon-192.png" alt="" />AkıllıWord</div>
         <div className="aw-tabs">
           {tabs.map((t) => (
             <button key={t.id} className={"aw-tab" + (t.id === curId ? " active" : "")} onClick={() => (focusPane === 1 && split !== "none" ? setSplitId(t.id) : setActiveId(t.id))} onAuxClick={(e) => { if (e.button === 1) requestClose(t.id); }} onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, id: t.id }); }} title={t.title}>
               {isDirty(t) && <span className="dot" />}
               <span className="t">{t.title}</span>
-              <span className="x" onClick={(e) => { e.stopPropagation(); requestClose(t.id); }}>✕</span>
+              <span className="x" onClick={(e) => { e.stopPropagation(); requestClose(t.id); }}><I.Close /></span>
             </button>
           ))}
-          <button className="aw-tab" onClick={() => act("newDoc")} title="Yeni belge">＋</button>
+          <button className="aw-tab plus" onClick={() => act("newDoc")} title="Yeni belge"><I.Plus /></button>
         </div>
         <DbNav x={ctx} compact />
         <div className="aw-topbtns">
-          <button title="Sesli dikte (Ctrl+Alt+D) — konuşarak yazın" className={dictStatus ? "aw-mic on" : "aw-mic"} onClick={() => act("dictation")}>🎤</button>
-          <button title="Kaydet (Ctrl+S)" onClick={() => act("save")}>💾</button>
-          <button title="Yazdır (Ctrl+P)" onClick={() => act("print")}>🖨</button>
-          <button title="Ayarlar" onClick={() => act("settings")}>⚙</button>
-          <button title="Kılavuz" onClick={() => act("manual")}>?</button>
+          <button title="Sesli dikte (Ctrl+Alt+D) — konuşarak yazın" className={dictStatus ? "aw-mic on" : "aw-mic"} onClick={() => act("dictation")}><I.MicSm /></button>
+          <button title="Kaydet (Ctrl+S)" onClick={() => act("save")}><I.Save /></button>
+          <button title="Yazdır (Ctrl+P)" onClick={() => act("print")}><I.Print /></button>
+          <button title="Ayarlar" onClick={() => act("settings")}><I.Settings /></button>
+          <button title="Kılavuz" onClick={() => act("manual")}><I.Help /></button>
         </div>
       </div>
       <input ref={dbFileRef} type="file" accept=".xlsx,.csv,.tsv,.txt,.json,.hk" style={{ display: "none" }} onChange={(ev) => { const f = ev.target.files?.[0]; if (f) void dbLoadFile(f); ev.target.value = ""; }} />
@@ -769,7 +686,7 @@ export default function App() {
         <div className={"aw-panes " + (split === "none" ? "" : "split " + split)}>{paneEls}</div>
         {side && (
           <div className="aw-side">
-            <div className="hd"><span>{side === "ai" ? "✨ Yapay zeka" : "İnceleme"}</span><button className="aw-btn" onClick={() => setSide(null)}>✕</button></div>
+            <div className="hd"><span>{side === "ai" ? "Yapay zekâ" : "İnceleme"}</span><button className="aw-btn" onClick={() => setSide(null)}><I.Close /></button></div>
             <div className="bd">
               {side === "ai" && <AiPanel x={ctx} keys={keys} setKeys={setKeys} />}
               {side === "review" && tab && <ReviewPanel x={ctx} comments={tab.comments} setComments={(c) => updateTab({ comments: c })} />}
@@ -827,7 +744,7 @@ export default function App() {
               <div className="aw-exitlist">
                 {tabsRef.current.filter(isDirty).map((t) => (
                   <label key={t.id}>
-                    <span className="nm" title={t.title}>📄 {t.title}</span>
+                    <span className="nm" title={t.title}><I.Doc /> {t.title}</span>
                     <select value={exitSave[t.id] === false ? "no" : "yes"} onChange={(e) => setExitSave({ ...exitSave, [t.id]: e.target.value === "yes" })}>
                       <option value="yes">Kaydet</option>
                       <option value="no">Kaydetme</option>
