@@ -61,7 +61,11 @@ jobs:
           name: akilli-word-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
       - name: Sürüme ekle
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          A=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          cp "$A" "AkilliWord_${V}.apk"
+          gh release view "${{ github.ref_name }}" > /dev/null 2>&1 || gh release create "${{ github.ref_name }}" --title "AkıllıWord ${{ github.ref_name }}" --notes "AkıllıWord"
+          gh release upload "${{ github.ref_name }}" "AkilliWord_${V}.apk" --clobber
